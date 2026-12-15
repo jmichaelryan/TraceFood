@@ -5,7 +5,7 @@ import Login from './Login.jsx';
 import Dashboard from './Dashboard.jsx';
 
 function Loading() {
-  return <div className="loading"><div className="spinner"/><span>Loading TRACEFOOD…</span></div>;
+  return <div className="loading"><div className="spinner"/><span>Loading RyanTrace…</span></div>;
 }
 
 export default function App() {
