@@ -155,6 +155,7 @@ function FdaExport({organization}) {
    const start=from?new Date(from+'T00:00:00').toISOString():null;
    const end=to?new Date(to+'T23:59:59.999').toISOString():null;
    if(start&&end&&start>end)throw new Error('The start date must be before the end date.');
+   if(lotStart&&lotEnd&&lotStart.localeCompare(lotEnd)>0)throw new Error('The starting lot code must sort before the ending lot code.');
    const needR=include.receiving,needS=include.shipping,needT=include.transformation,needL=include.lots;
    const [receipts,ships,transforms,lots,products,partners,facilities]=await Promise.all([
     needR?fetchOrgRows('receiving_events',organization.id,'received_at',start,end):[],
@@ -172,7 +173,7 @@ function FdaExport({organization}) {
     needT&&transforms.length?fetchLines('transformation_outputs','transformation_event_id',transforms.map(x=>x.id),organization.id):[]
    ]);
    const lotMap=new Map(lots.map(x=>[x.id,x])),productMap=new Map(products.map(x=>[x.id,x])),partnerMap=new Map(partners.map(x=>[x.id,x])),facilityMap=new Map(facilities.map(x=>[x.id,x]));
-   const matches=lot=>!lotFilter||String(lot?.traceability_lot_code||'').toLowerCase().includes(lotFilter.trim().toLowerCase());
+   const matches=lot=>{const code=String(lot?.traceability_lot_code||'');if(lotStart&&code.localeCompare(lotStart)<0)return false;if(lotEnd&&code.localeCompare(lotEnd)>0)return false;if(lotFilter&&!code.toLowerCase().includes(lotFilter.trim().toLowerCase()))return false;return true;};
    const receivingRows=[],shippingRows=[],transformationInputRows=[],transformationOutputRows=[],lotRows=[],gaps=[];
    const addGap=(cte,event,lot,missing)=>{if(missing.length)gaps.push([cte,event?.id||'',lot?.traceability_lot_code||'',missing.join('; ')]);};
    if(needR)for(const event of receipts){
@@ -216,7 +217,7 @@ function FdaExport({organization}) {
     lotRows.push({'Traceability Lot Code':lot.traceability_lot_code,'Source Lot Code':lot.source_lot_code||'','Product Description':product?.description||product?.name||'','GTIN':product?.gtin||'','Commodity':product?.commodity||'','Food Traceability List Flag':product?.food_traceability_listed?'Yes':'No','Quantity on Record':lot.quantity??'','Unit of Measure':lot.unit_of_measure||'','TLC Source':lot.tlc_source||'','TLC Source Reference':lot.tlc_source_reference||'','Facility':facility?.name||'','Supplier':supplier?.name||'','Harvest / Production Date':lot.harvest_or_production_date||'','Received Date':lot.received_date||'','Expiration Date':lot.expiration_date||'','Lot Status':lot.lot_status,'KDE Details (JSON)':jsonText(lot.fda_kde)});
    }
    const counts={receiving:receivingRows.length,shipping:shippingRows.length,transformation:transformationInputRows.length+transformationOutputRows.length,lots:lotRows.length,gaps:gaps.length};
-   setPreview({receivingRows,shippingRows,transformationInputRows,transformationOutputRows,lotRows,gaps,counts,generatedAt:new Date().toISOString(),filters:{from:from||'All dates',to:to||'All dates',lot:lotFilter||'All lot codes'}});
+   setPreview({receivingRows,shippingRows,transformationInputRows,transformationOutputRows,lotRows,gaps,counts,generatedAt:new Date().toISOString(),filters:{from:from||'All dates',to:to||'All dates',lot:(lotStart||'Start')+' to '+(lotEnd||'End')+(lotFilter?' · contains '+lotFilter:'')}});
   }catch(e){setError(e.message||'Unable to prepare the FDA export.');}
   finally{setBusy(false);}
  }
@@ -272,7 +273,7 @@ function FdaExport({organization}) {
  const toggle=(key)=>setInclude(v=>({...v,[key]:!v[key]}));
  return <div className="module-page"><div className="eyebrow dark">FSMA 204 / FDA RECORDS REQUEST</div><h1>FDA traceability export</h1><p>Prepare an electronic sortable Excel workbook from the receiving, shipping, transformation, and lot records in this organization.</p>
   <div className="panel form-panel"><div className="panel-head"><div><div className="eyebrow dark">EXPORT SCOPE</div><h3>Choose records to include</h3></div><span className="date-chip">Excel workbook (.xlsx)</span></div>
-   <form onSubmit={build}><div className="export-filters"><label>Start date<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>End date<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label><label>Lot code contains<input value={lotFilter} onChange={e=>setLotFilter(e.target.value)} placeholder="Optional lot code"/></label></div>
+   <form onSubmit={build}><div className="export-filters"><label>Start date<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>End date<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label><label>Starting lot code<input value={lotStart} onChange={e=>setLotStart(e.target.value)} placeholder="Inclusive start"/></label><label>Ending lot code<input value={lotEnd} onChange={e=>setLotEnd(e.target.value)} placeholder="Inclusive end"/></label><label>Lot code contains<input value={lotFilter} onChange={e=>setLotFilter(e.target.value)} placeholder="Optional text filter"/></label></div>
     <div className="export-checks">{[['receiving','Receiving CTE'],['shipping','Shipping CTE'],['transformation','Transformation CTE'],['lots','Traceability lot register']].map(([key,label])=><label key={key}><input type="checkbox" checked={include[key]} onChange={()=>toggle(key)}/>{label}</label>)}</div>
     <div className="export-actions"><button className="primary" type="submit" disabled={busy||selectedCount===0}>{busy?'Preparing…':<><Search size={15}/> Preview records</>}</button>{preview&&<button className="secondary" type="button" onClick={download} disabled={busy}><Download size={15}/> Download Excel workbook</button>}</div>
    </form>{error&&<div className="notice" role="alert">{error}</div>}
