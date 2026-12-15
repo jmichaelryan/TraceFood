@@ -1,76 +1,107 @@
-import React, { useEffect, useState } from 'react';
-import { NavLink, Route, Routes } from 'react-router-dom';
-import { LayoutDashboard, Truck, Package, Factory, Warehouse, ClipboardList, Tags, Ship, Search, ShieldCheck, Users, Settings, Menu, LogOut, Bell, ChevronRight, Building2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { NavLink, Route, Routes, useLocation } from 'react-router-dom';
+import { LayoutDashboard, Truck, Package, Factory, Warehouse, ClipboardList, Tags, Ship, Search, ShieldCheck, Users, Settings, Menu, LogOut, Bell, ChevronRight, Building2, Plus, RefreshCw, Printer, AlertTriangle } from 'lucide-react';
 import { supabase } from './supabase';
 
 const nav = [
-  { label:'Overview', path:'/', icon:LayoutDashboard },
-  { label:'Receiving', path:'/receiving', icon:Truck },
-  { label:'Products & GTINs', path:'/products', icon:Package },
-  { label:'Lots & Inventory', path:'/lots', icon:Warehouse },
-  { label:'Production', path:'/production', icon:Factory },
-  { label:'Shipping', path:'/shipping', icon:Ship },
-  { label:'Labels & Scanning', path:'/labels', icon:Tags },
-  { label:'Traceability', path:'/traceability', icon:Search },
-  { label:'Food Safety', path:'/food-safety', icon:ShieldCheck },
-  { label:'Recalls', path:'/recalls', icon:ClipboardList },
-  { label:'Suppliers & Customers', path:'/partners', icon:Users },
-  { label:'Facilities & Settings', path:'/settings', icon:Settings }
+  {label:'Overview',path:'/',icon:LayoutDashboard},
+  {label:'Receiving',path:'/receiving',icon:Truck},
+  {label:'Products & GTINs',path:'/products',icon:Package},
+  {label:'Lots & Inventory',path:'/lots',icon:Warehouse},
+  {label:'Production',path:'/production',icon:Factory},
+  {label:'Shipping',path:'/shipping',icon:Ship},
+  {label:'Labels & Scanning',path:'/labels',icon:Tags},
+  {label:'Traceability',path:'/traceability',icon:Search},
+  {label:'Food Safety',path:'/food-safety',icon:ShieldCheck},
+  {label:'Recalls',path:'/recalls',icon:ClipboardList},
+  {label:'Suppliers & Customers',path:'/partners',icon:Users},
+  {label:'Facilities & Settings',path:'/settings',icon:Settings}
 ];
-const descriptions = {
-  Receiving:'Record incoming materials, supplier lots, quantities, dates, and required Key Data Elements.',
-  'Products & GTINs':'Maintain product identity, SKU, commodity, Food Traceability List status, and GS1 GTIN.',
-  'Lots & Inventory':'Track traceability lot codes, source lots, status, quantity, expiration, and location.',
-  Production:'Record transformation events, ingredient lots, finished lots, and production relationships.',
-  Shipping:'Capture customer shipments, quantities, dates, carrier details, and traceability lot references.',
-  'Labels & Scanning':'Prepare product and lot QR / Code 128 labels, GS1 barcode workflows, and scan-based lookup.',
-  Traceability:'Search lot genealogy and assemble traceability records for a product, lot, or shipment.',
-  'Food Safety':'Manage food safety documentation, checks, corrective actions, and supporting records.',
-  Recalls:'Organize hold, investigation, affected-lot review, and recall response documentation.',
-  'Suppliers & Customers':'Maintain trading partners, contacts, and supplier/customer relationships.',
-  'Facilities & Settings':'Configure facilities, users, roles, and organization settings.'
+
+const configs = {
+  facilities:{table:'facilities',title:'Facilities',description:'Manage plants, warehouses, and operating locations.',fields:[['name','Facility name','text',true],['location_description','Location description','text'],['fda_registration_number','FDA registration number','text']] ,columns:['name','location_description','fda_registration_number','created_at']},
+  partners:{table:'trading_partners',title:'Suppliers & Customers',description:'Maintain suppliers, customers, carriers, and their contact details.',fields:[['partner_type','Partner type','select',true,['supplier','customer','both','carrier']],['name','Business name','text',true],['fda_facility_id','FDA facility identifier','text'],['contact_name','Contact name','text'],['contact_email','Contact email','email'],['contact_phone','Contact phone','tel'],['active','Active','checkbox'],['notes','Notes','textarea']],columns:['partner_type','name','fda_facility_id','contact_name','contact_email','contact_phone','active']},
+  products:{table:'products',title:'Products & GTINs',description:'Maintain product identity, SKU, commodity, FTL status, unit of measure, and assigned GTIN.',fields:[['name','Product name','text',true],['sku','SKU','text'],['gtin','GTIN (GS1-assigned)','text'],['commodity','Commodity','text'],['description','Description','textarea'],['unit_of_measure','Unit of measure','text'],['food_traceability_listed','On FDA Food Traceability List?','checkbox'],['ftl_reference','FTL reference / notes','text']],columns:['name','sku','gtin','commodity','food_traceability_listed','unit_of_measure']},
+  lots:{table:'traceability_lots',title:'Lots & Inventory',description:'Register traceability lot codes, source lot codes, status, quantity, dates, supplier, and facility.',fields:[['product_id','Product','relation','products','name',true],['traceability_lot_code','Traceability lot code','text',true],['source_lot_code','Source lot code','text'],['lot_status','Lot status','select',true,['available','on_hold','quarantined','recalled','depleted']],['quantity','Quantity','number'],['unit_of_measure','Unit of measure','text'],['facility_id','Facility','relation','facilities','name'],['supplier_id','Supplier','relation','trading_partners','name'],['received_date','Received date','date'],['harvest_or_production_date','Harvest / production date','date'],['expiration_date','Expiration date','date'],['tlc_source','TLC source','text'],['tlc_source_reference','TLC source reference','text'],['notes','Notes','textarea']],columns:['traceability_lot_code','source_lot_code','lot_status','quantity','unit_of_measure','received_date','expiration_date']},
+  receiving:{table:'receiving_events',title:'Receiving',description:'Record incoming shipments and supplier-side traceability information. Add lot details in Lots & Inventory and link them to the receipt.',fields:[['facility_id','Receiving facility','relation','facilities','name',true],['supplier_id','Supplier','relation','trading_partners','name',true],['received_at','Date and time received','datetime-local',true],['reference_document_number','BOL / invoice / reference','text'],['carrier_name','Carrier','text'],['receiving_location_description','Receiving location','text'],['notes','Notes','textarea']],columns:['received_at','reference_document_number','carrier_name','receiving_location_description']},
+  production:{table:'transformation_events',title:'Production & Transformation',description:'Record transformation events and production batch identifiers. Link input and output lots in the genealogy view as you build event records.',fields:[['facility_id','Production facility','relation','facilities','name',true],['performed_at','Date and time performed','datetime-local',true],['process_name','Process / transformation','text',true],['production_batch_code','Production batch code','text',true],['notes','Notes','textarea']],columns:['performed_at','process_name','production_batch_code','notes']},
+  shipping:{table:'shipping_events',title:'Shipping',description:'Capture outbound shipment events, customers, dates, carriers, and destination information.',fields:[['facility_id','Shipping facility','relation','facilities','name',true],['customer_id','Customer','relation','trading_partners','name',true],['shipped_at','Date and time shipped','datetime-local',true],['shipment_reference','Shipment / BOL reference','text'],['carrier_name','Carrier','text'],['ship_from_location_description','Ship-from location','text'],['ship_to_location_description','Ship-to location','text'],['notes','Notes','textarea']],columns:['shipped_at','shipment_reference','carrier_name','ship_from_location_description','ship_to_location_description']},
+  'food-safety':{table:'food_safety_records',title:'Food Safety',description:'Log food safety checks, monitoring records, deviations, and corrective actions.',fields:[['facility_id','Facility','relation','facilities','name',true],['record_type','Record type','text',true],['recorded_at','Recorded at','datetime-local',true],['status','Status','select',true,['open','completed','needs_review','corrective_action']],['title','Title','text',true],['corrective_action','Corrective action','textarea']],columns:['record_type','recorded_at','status','title','corrective_action']},
+  recalls:{table:'recall_cases',title:'Recall Management',description:'Open and track investigations, affected lots, and recall response status. Confirm affected lots with your food safety team.',fields:[['case_number','Recall / incident number','text',true],['status','Status','select',true,['investigating','open','in_progress','closed']],['reason','Reason / hazard','textarea',true],['initiated_at','Initiated at','datetime-local',true],['investigation','Investigation notes (JSON)','textarea']],columns:['case_number','status','reason','initiated_at','created_at']}
 };
-function OrganizationSetup({ onCreated }) {
-  const [name,setName] = useState(''), [busy,setBusy] = useState(false), [error,setError] = useState('');
-  async function create(e) {
-    e.preventDefault(); setError(''); setBusy(true);
-    try {
-      const { data, error } = await supabase.rpc('bootstrap_organization', { org_name: name.trim() });
-      if (error) throw error;
-      if (!data) throw new Error('The database did not return an organization ID.');
-      await onCreated();
-    } catch (err) { setError(err.message || 'Unable to create organization.'); }
-    finally { setBusy(false); }
-  }
-  return <div className="setup-wrap"><div className="setup-card"><div className="setup-icon"><Building2 size={24}/></div><div className="eyebrow dark">FIRST-TIME SETUP</div><h1>Create your organization</h1><p>Set up the company workspace that will own your facilities, products, suppliers, lots, and traceability records. Your account will become its administrator.</p><form onSubmit={create}><label>Company / organization name<input required maxLength={120} value={name} onChange={e=>setName(e.target.value)} placeholder="Example: Acme Food Processing"/></label><button className="primary full" disabled={busy || !name.trim()}>{busy?'Creating workspace…':'Create organization'}</button>{error && <div className="notice" role="alert">{error}</div>}</form><div className="fineprint">Organization creation is performed by the authenticated database function. Other users cannot claim this workspace through this form.</div></div></div>;
+
+function OrganizationSetup({onCreated}) {
+ const [name,setName]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ async function create(e){e.preventDefault();setBusy(true);setError('');try{const {data,error}=await supabase.rpc('bootstrap_organization',{org_name:name.trim()});if(error)throw error;if(!data)throw new Error('No organization was returned.');await onCreated();}catch(x){setError(x.message||'Unable to create organization.');}finally{setBusy(false);}}
+ return <div className="setup-wrap"><div className="setup-card"><div className="setup-icon"><Building2/></div><div className="eyebrow dark">FIRST-TIME SETUP</div><h1>Create your organization</h1><p>Create the workspace that owns your facilities, products, suppliers, lots, and traceability records.</p><form onSubmit={create}><label>Company / organization name<input required maxLength="120" value={name} onChange={e=>setName(e.target.value)}/></label><button className="primary full" disabled={busy||!name.trim()}>{busy?'Creating…':'Create organization'}</button>{error&&<div className="notice" role="alert">{error}</div>}</form></div></div>;
 }
-function Overview({email,organization}) {
-  return <><div className="welcome"><div><div className="eyebrow dark">OPERATIONS OVERVIEW</div><h1>Good day.</h1><p>{organization?.name || 'Your traceability workspace'} is ready for setup.</p></div><div className="date-chip">{organization?.role?.toUpperCase() || 'WORKSPACE'}</div></div>
-    <div className="stat-grid">{[['Active products','—','Product catalog'],['Open lots','—','Inventory records'],['Receiving today','—','Incoming materials'],['Shipments today','—','Outbound records']].map(([t,v,s])=><div className="stat-card" key={t}><span>{t}</span><strong>{v}</strong><small>{s}</small></div>)}</div>
-    <div className="content-grid"><section className="panel"><div className="panel-head"><div><div className="eyebrow dark">GET STARTED</div><h3>Set up your traceability operation</h3></div></div>{['Add facilities and operating locations','Create products and enter assigned GTINs','Register suppliers and customers','Record your first receiving event','Generate product and lot labels'].map((x,i)=><div className="check-row" key={x}><span className="step">{i+1}</span><span>{x}</span><ChevronRight size={16}/></div>)}</section><section className="panel compliance"><div className="compliance-icon"><ShieldCheck/></div><div className="eyebrow">COMPLIANCE WORKSPACE</div><h3>FSMA 204 traceability</h3><p>Capture and connect the Critical Tracking Events and Key Data Elements your operation needs. Compliance depends on complete, accurate records and validated workflows.</p><div className="status-line"><span className="dot"/> Setup required</div></section></div>
-    <div className="bottom-note">Signed in as {email || 'authorized user'} · Organization: {organization?.name || '—'} · Data widgets populate as records are added.</div></>;
+
+function Field({field,value,onChange,options}) {
+ const [key,label,type,a,b,required]=field;
+ if(type==='relation') return <label>{label}{required?' *':''}<select required={!!required} value={value||''} onChange={e=>onChange(key,e.target.value)}><option value="">Select…</option>{(options||[]).map(o=><option key={o.id} value={o.id}>{o[b]||o.name}</option>)}</select></label>;
+ if(type==='select') return <label>{label}{required?' *':''}<select required={!!required} value={value??(key==='status'?'open':key==='lot_status'?'available':'')} onChange={e=>onChange(key,e.target.value)}><option value="">Select…</option>{(a||[]).map(v=><option key={v} value={v}>{v.replaceAll('_',' ')}</option>)}</select></label>;
+ if(type==='checkbox') return <label className="check-field"><input type="checkbox" checked={!!value} onChange={e=>onChange(key,e.target.checked)}/>{label}</label>;
+ if(type==='textarea') return <label>{label}<textarea rows="3" value={value||''} onChange={e=>onChange(key,e.target.value)} placeholder={key==='investigation'?'Use valid JSON, e.g. {"notes":"Investigation started"}':''}/></label>;
+ return <label>{label}{required?' *':''}<input type={type} required={!!required} step={type==='number'?'any':undefined} value={value??''} onChange={e=>onChange(key,e.target.value)} /></label>;
 }
-function ModulePage({title}) {
-  return <div className="module-page"><div className="eyebrow dark">RyanTrace MODULE</div><h1>{title}</h1><p>{descriptions[title] || 'Manage your RyanTrace workspace.'}</p><div className="panel empty-state"><div className="empty-icon"><ClipboardList size={24}/></div><h3>{title} workspace</h3><p>This module is scaffolded. Its database-backed forms, validations, audit trail, and reports are the next implementation stage.</p><span className="pill">Foundation build</span></div></div>;
+
+function RecordManager({config,organization,session}) {
+ const [rows,setRows]=useState([]),[lookups,setLookups]=useState({}),[values,setValues]=useState({}),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ const load=useCallback(async()=>{setLoading(true);setError('');try{const {data,error}=await supabase.from(config.table).select('*').eq('organization_id',organization.id).order('created_at',{ascending:false}).limit(100);if(error)throw error;setRows(data||[]);}catch(e){setError(e.message||'Unable to load records.');}finally{setLoading(false);}},[config.table,organization.id]);
+ useEffect(()=>{load();},[load]);
+ useEffect(()=>{let alive=true;async function get(){const tables=[...new Set(config.fields.filter(f=>f[2]==='relation').map(f=>f[3]))];const next={};for(const table of tables){const {data,error}=await supabase.from(table).select('id,name').eq('organization_id',organization.id).order('name');if(!error)next[table]=data||[];}if(alive)setLookups(next);}get();return()=>{alive=false};},[config,organization.id]);
+ async function save(e){e.preventDefault();setBusy(true);setError('');setNotice('');try{const payload={organization_id:organization.id,...values};if(config.table==='receiving_events'||config.table==='shipping_events'||config.table==='transformation_events'||config.table==='food_safety_records'||config.table==='recall_cases')payload.created_by=session.user.id;
+ if(payload.initiated_at)payload.initiated_at=new Date(payload.initiated_at).toISOString();
+ for(const k of ['received_at','shipped_at','performed_at','recorded_at'])if(payload[k])payload[k]=new Date(payload[k]).toISOString();
+ if(config.table==='recall_cases'&&payload.investigation){try{payload.investigation=JSON.parse(payload.investigation)}catch{throw new Error('Investigation notes must be valid JSON.');}}
+ const {error}=await supabase.from(config.table).insert(payload);if(error)throw error;setValues({});setNotice('Record saved.');await load();}catch(e){setError(e.message||'Unable to save record.');}finally{setBusy(false);}}
+ async function remove(id){if(!window.confirm('Delete this record? Related records may prevent deletion.'))return;const {error}=await supabase.from(config.table).delete().eq('id',id).eq('organization_id',organization.id);if(error)setError(error.message);else{setNotice('Record deleted.');load();}}
+ const update=(key,value)=>setValues(v=>({...v,[key]:value}));
+ return <div className="module-page"><div className="eyebrow dark">OPERATIONS / DATA ENTRY</div><h1>{config.title}</h1><p>{config.description}</p>
+ <div className="panel form-panel"><div className="panel-head"><div><div className="eyebrow dark">NEW RECORD</div><h3>Add {config.title.toLowerCase()}</h3></div></div><form className="record-form" onSubmit={save}><div className="field-grid">{config.fields.map(f=><Field key={f[0]} field={f} value={values[f[0]]} onChange={update} options={lookups[f[3]]}/>)}</div><button className="primary" disabled={busy}>{busy?'Saving…':<><Plus size={15}/> Save record</>}</button></form>{error&&<div className="notice" role="alert">{error}</div>}{notice&&<div className="success-note">{notice}</div>}</div>
+ <div className="panel records-panel"><div className="panel-head"><div><div className="eyebrow dark">REGISTER</div><h3>Recent records</h3></div><button className="secondary" onClick={load}><RefreshCw size={14}/> Refresh</button></div>{loading?<p>Loading records…</p>:rows.length===0?<div className="empty-state compact"><p>No records yet. Add your first record above.</p></div>:<div className="table-wrap"><table><thead><tr>{config.columns.map(c=><th key={c}>{c.replaceAll('_',' ')}</th>)}<th></th></tr></thead><tbody>{rows.map(row=><tr key={row.id}>{config.columns.map(c=><td key={c}>{typeof row[c]==='boolean'?(row[c]?'Yes':'No'):row[c]===null||row[c]===undefined?'—':String(row[c]).length>70?String(row[c]).slice(0,67)+'…':String(row[c])}</td>)}<td><button className="delete-link" onClick={()=>remove(row.id)}>Delete</button></td></tr>)}</tbody></table></div>}</div>
+ </div>;
 }
+
+function Overview({organization,session}) {
+ const [stats,setStats]=useState(null),[error,setError]=useState('');
+ useEffect(()=>{let active=true;async function run(){const specs=[['products','Active products'],['traceability_lots','Lots'],['receiving_events','Receiving events'],['shipping_events','Shipments'],['trading_partners','Trading partners'],['facilities','Facilities'],['transformation_events','Transformations'],['recall_cases','Recall cases']];const out={};for(const [table,label] of specs){const {count,error}=await supabase.from(table).select('*',{count:'exact',head:true}).eq('organization_id',organization.id);if(error){if(active)setError(error.message);return;}out[label]=count||0;}if(active)setStats(out);}run();return()=>{active=false};},[organization.id]);
+ return <><div className="welcome"><div><div className="eyebrow dark">OPERATIONS OVERVIEW</div><h1>Good day.</h1><p>{organization.name} · Your food traceability workspace</p></div><div className="date-chip">{organization.role?.toUpperCase()} ACCESS</div></div>
+ {error&&<div className="notice">{error}</div>}<div className="stat-grid">{[['Active products','Active products','Product catalog'],['Open lots','Lots','Inventory records'],['Receiving events','Receiving events','Incoming materials'],['Shipments','Shipments','Outbound records']].map(([label,key,sub])=><div className="stat-card" key={key}><span>{label}</span><strong>{stats?stats[key]:'—'}</strong><small>{sub}</small></div>)}</div>
+ <div className="content-grid"><section className="panel"><div className="panel-head"><div><div className="eyebrow dark">WORKSPACE SNAPSHOT</div><h3>Traceability operations</h3></div></div>{[['Facilities','Facilities'],['Trading partners','Trading partners'],['Production transformations','Transformations'],['Recall cases','Recall cases']].map(([label,key])=><div className="check-row" key={key}><span>{label}</span><b>{stats?stats[key]:'—'}</b></div>)}</section><section className="panel compliance"><div className="compliance-icon"><ShieldCheck/></div><div className="eyebrow">FSMA 204 WORKSPACE</div><h3>Build your traceability records</h3><p>Capture applicable Critical Tracking Events and Key Data Elements for your operation. Verify Food Traceability List applicability, required KDEs, record retention, and FDA export readiness with your compliance lead.</p><div className="status-line"><span className="dot"/> Operational setup in progress</div></section></div>
+ <div className="bottom-note">Signed in as {session.user.email} · Counts reflect records visible to your organization membership.</div></>;
+}
+
+function Traceability({organization}) {
+ const [code,setCode]=useState(''),[result,setResult]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ async function search(e){e.preventDefault();setBusy(true);setError('');setResult(null);try{const {data:lots,error}=await supabase.from('traceability_lots').select('*,products(name,sku),facilities(name),trading_partners(name)').eq('organization_id',organization.id).ilike('traceability_lot_code',code.trim()).limit(10);if(error)throw error;if(!lots?.length)throw new Error('No matching lot code was found.');const ids=lots.map(x=>x.id);const [receipts,shipments,inputs,outputs]=await Promise.all([supabase.from('receiving_lines').select('*,receiving_events(received_at,reference_document_number)').in('lot_id',ids),supabase.from('shipping_lines').select('*,shipping_events(shipped_at,shipment_reference)').in('lot_id',ids),supabase.from('transformation_inputs').select('*,transformation_events(performed_at,process_name,production_batch_code)').in('lot_id',ids),supabase.from('transformation_outputs').select('*,transformation_events(performed_at,process_name,production_batch_code)').in('lot_id',ids)]);for(const q of [receipts,shipments,inputs,outputs])if(q.error)throw q.error;setResult({lots,receipts:receipts.data||[],shipments:shipments.data||[],inputs:inputs.data||[],outputs:outputs.data||[]});}catch(e){setError(e.message||'Traceability lookup failed.');}finally{setBusy(false);}}
+ return <div className="module-page"><div className="eyebrow dark">LOT GENEALOGY</div><h1>Traceability lookup</h1><p>Search a traceability lot code and review linked receiving, transformation, and shipping records.</p><form className="search-form" onSubmit={search}><input required value={code} onChange={e=>setCode(e.target.value)} placeholder="Enter exact lot code"/><button className="primary" disabled={busy}>{busy?'Searching…':'Trace lot'}</button></form>{error&&<div className="notice">{error}</div>}{result&&<div className="panel genealogy"><h3>Matching lots</h3>{result.lots.map(l=><div className="lot-result" key={l.id}><b>{l.traceability_lot_code}</b><span>{l.products?.name||'Product'} · {l.lot_status} · {l.quantity??'—'} {l.unit_of_measure||''}</span><small>Source lot: {l.source_lot_code||'—'} · Supplier: {l.trading_partners?.name||'—'} · Facility: {l.facilities?.name||'—'}</small></div>)}{[['Receiving records',result.receipts],['Transformation inputs',result.inputs],['Transformation outputs',result.outputs],['Shipping records',result.shipments]].map(([title,items])=><section className="genealogy-section" key={title}><h3>{title} ({items.length})</h3>{items.length?items.map(x=><p key={x.id}>{x.receiving_events?.received_at||x.shipping_events?.shipped_at||x.transformation_events?.performed_at||'Event'} · {x.receiving_events?.reference_document_number||x.shipping_events?.shipment_reference||x.transformation_events?.process_name||'Linked event'} · Quantity {x.quantity??x.quantity_used??x.quantity_produced??'—'}</p>):<p className="muted">No linked records.</p>}</section>)}</div>}</div>;
+}
+
+function Labels({organization}) {
+ const [lots,setLots]=useState([]),[selected,setSelected]=useState('');
+ useEffect(()=>{supabase.from('traceability_lots').select('id,traceability_lot_code,products(name)').eq('organization_id',organization.id).order('created_at',{ascending:false}).then(({data})=>setLots(data||[]));},[organization.id]);
+ const lot=lots.find(x=>x.id===selected);
+ return <div className="module-page"><div className="eyebrow dark">LABEL WORKSPACE</div><h1>Labels & Scanning</h1><p>Select a lot to prepare a basic print label. Barcode symbology and GS1 encoding must be verified with a compliant encoder and scanner before production use.</p><div className="panel form-panel"><label>Traceability lot<select value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Select a lot…</option>{lots.map(x=><option value={x.id} key={x.id}>{x.traceability_lot_code} — {x.products?.name||'Product'}</option>)}</select></label>{lot&&<div className="print-label"><small>RYANTRACE · LOT IDENTIFICATION</small><h2>{lot.traceability_lot_code}</h2><p>{lot.products?.name||'Product'}</p><button className="primary no-print" onClick={()=>window.print()}><Printer size={15}/> Print label</button></div>}</div></div>;
+}
+
+function ModulePage({path,organization,session}) {
+ if(path==='/traceability')return <Traceability organization={organization}/>;
+ if(path==='/labels')return <Labels organization={organization}/>;
+ const key=path==='/'?'':path.slice(1);
+ const config=configs[key];
+ if(config)return <RecordManager config={config} organization={organization} session={session}/>;
+ return <div className="module-page"><h1>Module unavailable</h1><p>This module is not configured.</p></div>;
+}
+
 export default function Dashboard({session}) {
-  const [mobileOpen,setMobileOpen] = useState(false), [organization,setOrganization] = useState(null), [loadingOrg,setLoadingOrg] = useState(true), [orgError,setOrgError] = useState('');
-  const current = nav.find(n=>n.path===window.location.pathname);
-  async function loadOrganization() {
-    setLoadingOrg(true); setOrgError('');
-    try {
-      const { data, error } = await supabase.from('organization_memberships').select('organization_id, role, organizations(id,name)').eq('user_id', session.user.id);
-      if (error) throw error;
-      const membership = (data || []).find(row => row.organizations);
-      setOrganization(membership ? { ...membership.organizations, role: membership.role } : null);
-    } catch (err) { setOrgError(err.message || 'Unable to load organization membership.'); }
-    finally { setLoadingOrg(false); }
-  }
-  useEffect(()=>{ loadOrganization(); },[session.user.id]);
-  async function signOut(){ await supabase.auth.signOut(); }
-  if (loadingOrg) return <div className="loading"><div className="spinner"/><span>Loading organization…</span></div>;
-  if (orgError) return <div className="setup-wrap"><div className="setup-card"><div className="eyebrow dark">ORGANIZATION ACCESS</div><h1>Unable to load workspace</h1><p>{orgError}</p><button className="primary full" onClick={loadOrganization}>Try again</button></div></div>;
-  if (!organization) return <OrganizationSetup onCreated={loadOrganization}/>;
-  return <div className="app-shell"><aside className={`sidebar ${mobileOpen?'open':''}`}><div className="side-brand"><div className="brand-mark small"><span>RT</span></div><div><b>RyanTrace</b><small>FOOD TRACEABILITY</small></div></div><div className="org-label">WORKSPACE</div><div className="org-switch"><span className="org-avatar">O</span><span>{organization.name}<small>{organization.role} access</small></span><ChevronRight size={15}/></div><nav>{nav.map(item=>{const Icon=item.icon;return <NavLink end={item.path==='/'} to={item.path} key={item.path} onClick={()=>setMobileOpen(false)}><Icon size={17}/><span>{item.label}</span></NavLink>})}</nav><div className="sidebar-bottom"><div className="secure-tag"><ShieldCheck size={15}/> Secure session</div><button onClick={signOut} className="signout"><LogOut size={16}/> Sign out</button></div></aside>
-    <main className="main-area"><header className="topbar"><button className="mobile-menu" onClick={()=>setMobileOpen(!mobileOpen)}><Menu/></button><div className="crumb">RyanTrace <span>/</span> {current?.label || 'Workspace'}</div><div className="top-actions"><span className="user-email">{session.user.email}</span><button className="icon-button" aria-label="Notifications"><Bell size={18}/></button><div className="user-avatar">{(session.user.email||'U')[0].toUpperCase()}</div></div></header><div className="page-content"><Routes><Route path="/" element={<Overview email={session.user.email} organization={organization}/>}/>{nav.filter(n=>n.path!=='/').map(n=><Route key={n.path} path={n.path.slice(1)} element={<ModulePage title={n.label}/>}/>)}</Routes></div></main></div>;
+ const [mobileOpen,setMobileOpen]=useState(false),[organization,setOrganization]=useState(null),[loadingOrg,setLoadingOrg]=useState(true),[orgError,setOrgError]=useState('');
+ const location=useLocation();const current=nav.find(n=>n.path===location.pathname);
+ const loadOrganization=useCallback(async()=>{setLoadingOrg(true);setOrgError('');try{const {data,error}=await supabase.from('organization_memberships').select('organization_id,role,organizations(id,name)').eq('user_id',session.user.id);if(error)throw error;const membership=(data||[]).find(r=>r.organizations);setOrganization(membership?{...membership.organizations,role:membership.role}:null);}catch(e){setOrgError(e.message||'Unable to load organization membership.');}finally{setLoadingOrg(false);}},[session.user.id]);
+ useEffect(()=>{loadOrganization();},[loadOrganization]);
+ async function signOut(){await supabase.auth.signOut();}
+ if(loadingOrg)return <div className="loading"><div className="spinner"/><span>Loading organization…</span></div>;
+ if(orgError)return <div className="setup-wrap"><div className="setup-card"><h1>Unable to load workspace</h1><p>{orgError}</p><button className="primary full" onClick={loadOrganization}>Try again</button></div></div>;
+ if(!organization)return <OrganizationSetup onCreated={loadOrganization}/>;
+ return <div className="app-shell"><aside className={'sidebar '+(mobileOpen?'open':'')}><div className="side-brand"><div className="brand-mark small"><span>RT</span></div><div><b>RyanTrace</b><small>FOOD TRACEABILITY</small></div></div><div className="org-label">WORKSPACE</div><div className="org-switch"><span className="org-avatar">O</span><span>{organization.name}<small>{organization.role} access</small></span><ChevronRight size={15}/></div><nav>{nav.map(item=>{const Icon=item.icon;return <NavLink end={item.path==='/'} to={item.path} key={item.path} onClick={()=>setMobileOpen(false)}><Icon size={17}/><span>{item.label}</span></NavLink>})}</nav><div className="sidebar-bottom"><div className="secure-tag"><ShieldCheck size={15}/> Secure session</div><button onClick={signOut} className="signout"><LogOut size={16}/> Sign out</button></div></aside><main className="main-area"><header className="topbar"><button className="mobile-menu" onClick={()=>setMobileOpen(!mobileOpen)}><Menu/></button><div className="crumb">RyanTrace <span>/</span> {current?.label||'Workspace'}</div><div className="top-actions"><span className="user-email">{session.user.email}</span><span className="user-avatar">{(session.user.email||'U')[0].toUpperCase()}</span></div></header><div className="page-content"><Routes><Route path="/" element={<Overview organization={organization} session={session}/>}/>{nav.filter(n=>n.path!=='/').map(n=><Route key={n.path} path={n.path.slice(1)} element={<ModulePage path={n.path} organization={organization} session={session}/>}/>)}</Routes></div></main></div>;
 }
