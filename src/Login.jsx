@@ -7,7 +7,7 @@ export default function Login({ configurationMissing = false }) {
     e.preventDefault(); setMessage(''); setBusy(true);
     try {
       if (mode === 'signup') {
-        const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: window.location.origin } });
+        const { data, error } = await supabase.auth.signUp({ email, password, options: { emailRedirectTo: 'https://ryantrace.vercel.app' } });
         if (error) throw error;
         setMessage(data.session ? 'Account created. You can continue.' : 'Check your email to confirm your account, then sign in.');
       } else { const { error } = await supabase.auth.signInWithPassword({ email, password }); if (error) throw error; }
