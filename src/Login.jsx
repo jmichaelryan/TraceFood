@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import React, { useState } from 'react';
 import { ShieldCheck, Leaf } from 'lucide-react';
 import { supabase } from './supabase';
 export default function Login({ configurationMissing = false }) {
