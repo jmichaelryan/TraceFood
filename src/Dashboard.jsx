@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import ExcelJS from 'exceljs';
+import { zipSync, strToU8 } from 'fflate';
 import { NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { LayoutDashboard, Truck, Package, Factory, Warehouse, ClipboardList, Tags, Ship, Search, ShieldCheck, Users, Settings, Menu, LogOut, Bell, ChevronRight, Building2, Plus, RefreshCw, Printer, AlertTriangle, FileSpreadsheet, Download, CheckCircle2 } from 'lucide-react';
 import { supabase } from './supabase';
@@ -214,15 +214,49 @@ function FdaExport({organization}) {
  async function download(){
   if(!preview)return;setBusy(true);setError('');
   try{
-   const wb=new ExcelJS.Workbook();wb.creator='RyanTrace';wb.created=new Date();wb.modified=new Date();
-   const addSheet=(name,headers,rows)=>{const ws=wb.addWorksheet(name);ws.addRow(headers);for(const row of rows)ws.addRow(headers.map(h=>row[h]===null||row[h]===undefined?'':row[h]));ws.views=[{state:'frozen',ySplit:1}];ws.autoFilter={from:{row:1,column:1},to:{row:1,column:headers.length}};ws.getRow(1).font={bold:true,color:{argb:'FFFFFFFF'}};ws.getRow(1).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF244C36'}};ws.columns=headers.map(h=>({width:Math.min(34,Math.max(14,h.length+3))}));return ws;};
+   const sheetDefs=[];
+   const addSheet=(name,headers,rows)=>sheetDefs.push({name,headers,rows:rows.map(row=>headers.map(h=>row[h]===null||row[h]===undefined?'':row[h]))});
    if(include.receiving)addSheet('Receiving',FDA_SHEETS.receiving,preview.receivingRows);
    if(include.shipping)addSheet('Shipping',FDA_SHEETS.shipping,preview.shippingRows);
    if(include.transformation)addSheet('Transformation',FDA_SHEETS.transformation,preview.transformationRows);
    if(include.lots)addSheet('Traceability Lots',FDA_SHEETS.lots,preview.lotRows);
    addSheet('Data Gaps',['CTE','Event ID','Traceability Lot Code','Fields to review'],preview.gaps.map(x=>({'CTE':x[0],'Event ID':x[1],'Traceability Lot Code':x[2],'Fields to review':x[3]})));
-   const guide=wb.addWorksheet('Read Me');[['RyanTrace FDA Traceability Export'],['Organization',organization.name],['Generated',preview.generatedAt],['Date range',preview.filters.from+' through '+preview.filters.to],['Lot-code filter',preview.filters.lot],['Purpose','Electronic sortable working export of records currently stored in RyanTrace.'],['Important','Review the FDA request and confirm applicable CTEs, KDEs, exemptions, and scope before submission. This workbook does not certify compliance.'],['KDE mapping','Structured overrides stored in event, line, or lot fda_kde JSON fields are also included in KDE Details (JSON).'],['Data gaps','Use the Data Gaps tab to identify incomplete records. The list is a review aid, not a legal determination of required KDEs.'],['Regulation','21 CFR Part 1 Subpart S; see FDA Food Traceability Rule resources.']].forEach(row=>guide.addRow(row));guide.getColumn(1).width=26;guide.getColumn(2).width=110;guide.getRow(1).font={bold:true,size:16};
-   const buffer=await wb.xlsx.writeBuffer();const blob=new Blob([buffer],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='RyanTrace-FSMA204-'+new Date().toISOString().slice(0,10)+'.xlsx';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
+   addSheet('Read Me',['Field','Value'],[
+    {Field:'RyanTrace FDA Traceability Export',Value:''},{Field:'Organization',Value:organization.name},{Field:'Generated',Value:preview.generatedAt},
+    {Field:'Date range',Value:preview.filters.from+' through '+preview.filters.to},{Field:'Lot-code filter',Value:preview.filters.lot},
+    {Field:'Purpose',Value:'Electronic sortable working export of records currently stored in RyanTrace.'},
+    {Field:'Important',Value:'Review the FDA request and confirm applicable CTEs, KDEs, exemptions, and scope before submission. This workbook does not certify compliance.'},
+    {Field:'KDE mapping',Value:'Structured overrides stored in event, line, or lot fda_kde JSON fields are also included in KDE Details (JSON).'},
+    {Field:'Data gaps',Value:'Use the Data Gaps tab to identify incomplete records. The list is a review aid, not a legal determination of required KDEs.'},
+    {Field:'Regulation',Value:'21 CFR Part 1 Subpart S; see FDA Food Traceability Rule resources.'}
+   ]);
+   const esc=value=>String(value??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
+   const colName=n=>{let s='';while(n){const r=(n-1)%26;s=String.fromCharCode(65+r)+s;n=Math.floor((n-1)/26);}return s;};
+   const files={};
+   const sheetXml=(sheet)=>{
+    const allRows=[sheet.headers,...sheet.rows],lastCol=colName(sheet.headers.length),lastRow=allRows.length;
+    const cols=sheet.headers.map((h,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+Math.min(42,Math.max(14,String(h).length+3))+'" customWidth="1"/>').join('');
+    const rows=allRows.map((row,ri)=>'<row r="'+(ri+1)+'">'+row.map((v,ci)=>{
+      const ref=colName(ci+1)+(ri+1),style=ri===0?' s="1"':'';
+      if(typeof v==='number'&&Number.isFinite(v))return '<c r="'+ref+'"'+style+'><v>'+v+'</v></c>';
+      if(typeof v==='boolean')return '<c r="'+ref+'" t="b"'+style+'><v>'+(v?'1':'0')+'</v></c>';
+      return '<c r="'+ref+'" t="inlineStr"'+style+'><is><t xml:space="preserve">'+esc(v)+'</t></is></c>';
+    }).join('')+'</row>').join('');
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+     '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'+
+     '<dimension ref="A1:'+lastCol+lastRow+'"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'+
+     '<sheetFormatPr defaultRowHeight="18"/><cols>'+cols+'</cols><sheetData>'+rows+'</sheetData><autoFilter ref="A1:'+lastCol+lastRow+'"/></worksheet>';
+   };
+   sheetDefs.forEach((sheet,i)=>{files['xl/worksheets/sheet'+(i+1)+'.xml']=strToU8(sheetXml(sheet));});
+   const sheetNodes=sheetDefs.map((s,i)=>'<sheet name="'+esc(s.name)+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>').join('');
+   const rels=sheetDefs.map((s,i)=>'<Relationship Id="rId'+(i+1)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>').join('')+
+    '<Relationship Id="rId'+(sheetDefs.length+1)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>';
+   files['[Content_Types].xml']=strToU8('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'+sheetDefs.map((s,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('')+'</Types>');
+   files['_rels/.rels']=strToU8('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
+   files['xl/workbook.xml']=strToU8('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'+sheetNodes+'</sheets></workbook>');
+   files['xl/_rels/workbook.xml.rels']=strToU8('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+rels+'</Relationships>');
+   files['xl/styles.xml']=strToU8('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF244C36"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>');
+   const buffer=zipSync(files,{level:6});const blob=new Blob([buffer],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='RyanTrace-FSMA204-'+new Date().toISOString().slice(0,10)+'.xlsx';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
   }catch(e){setError(e.message||'Unable to create the Excel workbook.');}
   finally{setBusy(false);}
  }
