@@ -147,7 +147,7 @@ async function fetchLines(table,fk,ids,orgId){
  return result;
 }
 function FdaExport({organization}) {
- const [from,setFrom]=useState(''),[to,setTo]=useState(''),[lotFilter,setLotFilter]=useState(''),[include,setInclude]=useState({receiving:true,shipping:true,transformation:true,lots:true}),[busy,setBusy]=useState(false),[preview,setPreview]=useState(null),[error,setError]=useState('');
+ const [from,setFrom]=useState(''),[to,setTo]=useState(''),[lotStart,setLotStart]=useState(''),[lotEnd,setLotEnd]=useState(''),[lotFilter,setLotFilter]=useState(''),[include,setInclude]=useState({receiving:true,shipping:true,transformation:true,lots:true}),[busy,setBusy]=useState(false),[preview,setPreview]=useState(null),[error,setError]=useState('');
  const selectedCount=Object.values(include).filter(Boolean).length;
  async function build(e){
   e.preventDefault();setBusy(true);setError('');setPreview(null);
