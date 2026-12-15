@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavLink, Route, Routes } from 'react-router-dom';
 import { LayoutDashboard, Truck, Package, Factory, Warehouse, ClipboardList, Tags, Ship, Search, ShieldCheck, Users, Settings, Menu, LogOut, Bell, ChevronRight, Building2 } from 'lucide-react';
 import { supabase } from './supabase';
