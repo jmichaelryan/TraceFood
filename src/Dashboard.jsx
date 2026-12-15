@@ -103,7 +103,8 @@ function Labels({organization}) {
 const FDA_SHEETS = {
  receiving: ['Event Date','Traceability Lot Code','TLC Source','Product Description','GTIN','Quantity','Unit of Measure','Supplier Name','Supplier FDA Facility Identifier','Supplier Address','Receiving Location Description','Receiving Facility Name','Receiving Facility Address','Reference Document Type','Reference Document Number','Carrier','Source Lot Code','Scanned Code','KDE Details (JSON)'],
  shipping: ['Event Date','Traceability Lot Code','Product Description','GTIN','Quantity','Unit of Measure','Ship-From Location Description','Ship-From Facility Name','Ship-From Address','Ship-To Location Description','Recipient Name','Recipient FDA Facility Identifier','Recipient Address','Reference Document Type','Reference Document Number','Carrier','Scanned Code','KDE Details (JSON)'],
- transformation: ['Event Date','Transformation Description','Production Batch Code','Facility Name','Facility Address','Input Traceability Lot Code','Input Product Description','Input Quantity Used','Input Unit of Measure','Output Traceability Lot Code','Output Product Description','Output Quantity Produced','Output Unit of Measure','Output TLC Source','Reference Document Type','Reference Document Number','KDE Details (JSON)'],
+ transformationInput: ['Event Date','Transformation Description','Production Batch Code','Facility Name','Facility Address','Input Traceability Lot Code','Input Product Description','Input Quantity Used','Input Unit of Measure','Reference Document Type','Reference Document Number','KDE Details (JSON)'],
+ transformationOutput: ['Event Date','Transformation Description','Production Batch Code','Facility Name','Facility Address','Output Traceability Lot Code','Output Product Description','Output Quantity Produced','Output Unit of Measure','Output TLC Source','Reference Document Type','Reference Document Number','KDE Details (JSON)'],
  lots: ['Traceability Lot Code','Source Lot Code','Product Description','GTIN','Commodity','Food Traceability List Flag','Quantity on Record','Unit of Measure','TLC Source','TLC Source Reference','Facility','Supplier','Harvest / Production Date','Received Date','Expiration Date','Lot Status','KDE Details (JSON)']
 };
 const addr = value => {
@@ -172,7 +173,7 @@ function FdaExport({organization}) {
    ]);
    const lotMap=new Map(lots.map(x=>[x.id,x])),productMap=new Map(products.map(x=>[x.id,x])),partnerMap=new Map(partners.map(x=>[x.id,x])),facilityMap=new Map(facilities.map(x=>[x.id,x]));
    const matches=lot=>!lotFilter||String(lot?.traceability_lot_code||'').toLowerCase().includes(lotFilter.trim().toLowerCase());
-   const receivingRows=[],shippingRows=[],transformationRows=[],lotRows=[],gaps=[];
+   const receivingRows=[],shippingRows=[],transformationInputRows=[],transformationOutputRows=[],lotRows=[],gaps=[];
    const addGap=(cte,event,lot,missing)=>{if(missing.length)gaps.push([cte,event?.id||'',lot?.traceability_lot_code||'',missing.join('; ')]);};
    if(needR)for(const event of receipts){
     const lines=rLines.filter(x=>x.receiving_event_id===event.id),selected=lines.filter(x=>matches(lotMap.get(x.lot_id)));
@@ -195,19 +196,27 @@ function FdaExport({organization}) {
    if(needT)for(const event of transforms){
     const ins=tInputs.filter(x=>x.transformation_event_id===event.id&&matches(lotMap.get(x.lot_id))),outs=tOutputs.filter(x=>x.transformation_event_id===event.id&&matches(lotMap.get(x.lot_id)));
     if(lotFilter&&!ins.length&&!outs.length)continue;
-    const pairs=ins.length&&outs.length?ins.flatMap(input=>outs.map(output=>[input,output])):ins.length?ins.map(x=>[x,null]):outs.length?outs.map(x=>[null,x]):[[null,null]];
-    for(const [input,output] of pairs){
-     const inLot=input?lotMap.get(input.lot_id):null,outLot=output?lotMap.get(output.lot_id):null,inProduct=inLot?productMap.get(inLot.product_id):null,outProduct=outLot?productMap.get(outLot.product_id):null,facility=facilityMap.get(event.facility_id),kde={...(event.fda_kde||{}),...(input?.fda_kde||{}),...(output?.fda_kde||{})};
-     const row={'Event Date':event.performed_at,'Transformation Description':event.process_name||'','Production Batch Code':event.production_batch_code||'','Facility Name':facility?.name||'','Facility Address':addr(facility?.address),'Input Traceability Lot Code':inLot?.traceability_lot_code||'','Input Product Description':inProduct?.description||inProduct?.name||'','Input Quantity Used':input?.quantity_used??'','Input Unit of Measure':input?.unit_of_measure||inLot?.unit_of_measure||'','Output Traceability Lot Code':outLot?.traceability_lot_code||'','Output Product Description':outProduct?.description||outProduct?.name||'','Output Quantity Produced':output?.quantity_produced??'','Output Unit of Measure':output?.unit_of_measure||outLot?.unit_of_measure||'','Output TLC Source':outLot?.tlc_source||'','Reference Document Type':kdeValue(kde,'reference_document_type'),'Reference Document Number':kdeValue(kde,'reference_document_number'),'KDE Details (JSON)':jsonText(kde)};
-     transformationRows.push(row);addGap('Transformation',event,outLot||inLot,['Transformation description','Facility address','Input traceability lot code','Output traceability lot code','Input quantity','Output quantity'].filter((k,i)=>[row['Transformation Description'],row['Facility Address'],row['Input Traceability Lot Code'],row['Output Traceability Lot Code'],row['Input Quantity Used'],row['Output Quantity Produced']][i]===''));
+    const facility=facilityMap.get(event.facility_id),eventKde=event.fda_kde||{};
+    const inputRows=ins.length?ins:[null],outputRows=outs.length?outs:[null];
+    for(const input of inputRows){
+     const inLot=input?lotMap.get(input.lot_id):null,inProduct=inLot?productMap.get(inLot.product_id):null,kde={...eventKde,...(input?.fda_kde||{}),...(inLot?.fda_kde||{})};
+     const row={'Event Date':event.performed_at,'Transformation Description':event.process_name||'','Production Batch Code':event.production_batch_code||'','Facility Name':facility?.name||'','Facility Address':addr(facility?.address),'Input Traceability Lot Code':inLot?.traceability_lot_code||'','Input Product Description':inProduct?.description||inProduct?.name||'','Input Quantity Used':input?.quantity_used??'','Input Unit of Measure':input?.unit_of_measure||inLot?.unit_of_measure||'','Reference Document Type':kdeValue(kde,'reference_document_type'),'Reference Document Number':kdeValue(kde,'reference_document_number'),'KDE Details (JSON)':jsonText(kde)};
+     transformationInputRows.push(row);
+     if(input)addGap('Transformation input',event,inLot,['Transformation description','Facility address','Input traceability lot code','Input quantity'].filter((k,i)=>[row['Transformation Description'],row['Facility Address'],row['Input Traceability Lot Code'],row['Input Quantity Used']][i]===''));
+    }
+    for(const output of outputRows){
+     const outLot=output?lotMap.get(output.lot_id):null,outProduct=outLot?productMap.get(outLot.product_id):null,kde={...eventKde,...(output?.fda_kde||{}),...(outLot?.fda_kde||{})};
+     const row={'Event Date':event.performed_at,'Transformation Description':event.process_name||'','Production Batch Code':event.production_batch_code||'','Facility Name':facility?.name||'','Facility Address':addr(facility?.address),'Output Traceability Lot Code':outLot?.traceability_lot_code||'','Output Product Description':outProduct?.description||outProduct?.name||'','Output Quantity Produced':output?.quantity_produced??'','Output Unit of Measure':output?.unit_of_measure||outLot?.unit_of_measure||'','Output TLC Source':outLot?.tlc_source||'','Reference Document Type':kdeValue(kde,'reference_document_type'),'Reference Document Number':kdeValue(kde,'reference_document_number'),'KDE Details (JSON)':jsonText(kde)};
+     transformationOutputRows.push(row);
+     if(output)addGap('Transformation output',event,outLot,['Transformation description','Facility address','Output traceability lot code','Output quantity'].filter((k,i)=>[row['Transformation Description'],row['Facility Address'],row['Output Traceability Lot Code'],row['Output Quantity Produced']][i]===''));
     }
    }
    if(needL)for(const lot of lots.filter(matches)){
     const product=productMap.get(lot.product_id),facility=facilityMap.get(lot.facility_id),supplier=partnerMap.get(lot.supplier_id);
     lotRows.push({'Traceability Lot Code':lot.traceability_lot_code,'Source Lot Code':lot.source_lot_code||'','Product Description':product?.description||product?.name||'','GTIN':product?.gtin||'','Commodity':product?.commodity||'','Food Traceability List Flag':product?.food_traceability_listed?'Yes':'No','Quantity on Record':lot.quantity??'','Unit of Measure':lot.unit_of_measure||'','TLC Source':lot.tlc_source||'','TLC Source Reference':lot.tlc_source_reference||'','Facility':facility?.name||'','Supplier':supplier?.name||'','Harvest / Production Date':lot.harvest_or_production_date||'','Received Date':lot.received_date||'','Expiration Date':lot.expiration_date||'','Lot Status':lot.lot_status,'KDE Details (JSON)':jsonText(lot.fda_kde)});
    }
-   const counts={receiving:receivingRows.length,shipping:shippingRows.length,transformation:transformationRows.length,lots:lotRows.length,gaps:gaps.length};
-   setPreview({receivingRows,shippingRows,transformationRows,lotRows,gaps,counts,generatedAt:new Date().toISOString(),filters:{from:from||'All dates',to:to||'All dates',lot:lotFilter||'All lot codes'}});
+   const counts={receiving:receivingRows.length,shipping:shippingRows.length,transformation:transformationInputRows.length+transformationOutputRows.length,lots:lotRows.length,gaps:gaps.length};
+   setPreview({receivingRows,shippingRows,transformationInputRows,transformationOutputRows,lotRows,gaps,counts,generatedAt:new Date().toISOString(),filters:{from:from||'All dates',to:to||'All dates',lot:lotFilter||'All lot codes'}});
   }catch(e){setError(e.message||'Unable to prepare the FDA export.');}
   finally{setBusy(false);}
  }
@@ -218,7 +227,7 @@ function FdaExport({organization}) {
    const addSheet=(name,headers,rows)=>sheetDefs.push({name,headers,rows:rows.map(row=>headers.map(h=>row[h]===null||row[h]===undefined?'':row[h]))});
    if(include.receiving)addSheet('Receiving',FDA_SHEETS.receiving,preview.receivingRows);
    if(include.shipping)addSheet('Shipping',FDA_SHEETS.shipping,preview.shippingRows);
-   if(include.transformation)addSheet('Transformation',FDA_SHEETS.transformation,preview.transformationRows);
+   if(include.transformation){addSheet('Transformation Inputs',FDA_SHEETS.transformationInput,preview.transformationInputRows);addSheet('Transformation Outputs',FDA_SHEETS.transformationOutput,preview.transformationOutputRows);}
    if(include.lots)addSheet('Traceability Lots',FDA_SHEETS.lots,preview.lotRows);
    addSheet('Data Gaps',['CTE','Event ID','Traceability Lot Code','Fields to review'],preview.gaps.map(x=>({'CTE':x[0],'Event ID':x[1],'Traceability Lot Code':x[2],'Fields to review':x[3]})));
    addSheet('Read Me',['Field','Value'],[
