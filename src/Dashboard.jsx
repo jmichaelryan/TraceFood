@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import ExcelJS from 'exceljs';
 import { NavLink, Route, Routes, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Truck, Package, Factory, Warehouse, ClipboardList, Tags, Ship, Search, ShieldCheck, Users, Settings, Menu, LogOut, Bell, ChevronRight, Building2, Plus, RefreshCw, Printer, AlertTriangle } from 'lucide-react';
+import { LayoutDashboard, Truck, Package, Factory, Warehouse, ClipboardList, Tags, Ship, Search, ShieldCheck, Users, Settings, Menu, LogOut, Bell, ChevronRight, Building2, Plus, RefreshCw, Printer, AlertTriangle, FileSpreadsheet, Download, CheckCircle2 } from 'lucide-react';
 import { supabase } from './supabase';
 
 const nav = [
@@ -12,6 +13,7 @@ const nav = [
   {label:'Shipping',path:'/shipping',icon:Ship},
   {label:'Labels & Scanning',path:'/labels',icon:Tags},
   {label:'Traceability',path:'/traceability',icon:Search},
+  {label:'FDA Traceability Export',path:'/fda-export',icon:FileSpreadsheet},
   {label:'Food Safety',path:'/food-safety',icon:ShieldCheck},
   {label:'Recalls',path:'/recalls',icon:ClipboardList},
   {label:'Suppliers & Customers',path:'/partners',icon:Users},
@@ -95,8 +97,150 @@ function Labels({organization}) {
  return <div className="module-page"><div className="eyebrow dark">LABEL WORKSPACE</div><h1>Labels & Scanning</h1><p>Select a lot to prepare a basic print label. Barcode symbology and GS1 encoding must be verified with a compliant encoder and scanner before production use.</p><div className="panel form-panel"><label>Traceability lot<select value={selected} onChange={e=>setSelected(e.target.value)}><option value="">Select a lot…</option>{lots.map(x=><option value={x.id} key={x.id}>{x.traceability_lot_code} — {x.products?.name||'Product'}</option>)}</select></label>{lot&&<div className="print-label"><small>RYANTRACE · LOT IDENTIFICATION</small><h2>{lot.traceability_lot_code}</h2><p>{lot.products?.name||'Product'}</p><button className="primary no-print" onClick={()=>window.print()}><Printer size={15}/> Print label</button></div>}</div></div>;
 }
 
+
+
+const FDA_SHEETS = {
+ receiving: ['Event Date','Traceability Lot Code','TLC Source','Product Description','GTIN','Quantity','Unit of Measure','Supplier Name','Supplier FDA Facility Identifier','Supplier Address','Receiving Location Description','Receiving Facility Name','Receiving Facility Address','Reference Document Type','Reference Document Number','Carrier','Source Lot Code','Scanned Code','KDE Details (JSON)'],
+ shipping: ['Event Date','Traceability Lot Code','Product Description','GTIN','Quantity','Unit of Measure','Ship-From Location Description','Ship-From Facility Name','Ship-From Address','Ship-To Location Description','Recipient Name','Recipient FDA Facility Identifier','Recipient Address','Reference Document Type','Reference Document Number','Carrier','Scanned Code','KDE Details (JSON)'],
+ transformation: ['Event Date','Transformation Description','Production Batch Code','Facility Name','Facility Address','Input Traceability Lot Code','Input Product Description','Input Quantity Used','Input Unit of Measure','Output Traceability Lot Code','Output Product Description','Output Quantity Produced','Output Unit of Measure','Output TLC Source','Reference Document Type','Reference Document Number','KDE Details (JSON)'],
+ lots: ['Traceability Lot Code','Source Lot Code','Product Description','GTIN','Commodity','Food Traceability List Flag','Quantity on Record','Unit of Measure','TLC Source','TLC Source Reference','Facility','Supplier','Harvest / Production Date','Received Date','Expiration Date','Lot Status','KDE Details (JSON)']
+};
+const addr = value => {
+ if (!value) return '';
+ if (typeof value === 'string') return value;
+ if (typeof value !== 'object') return String(value);
+ return [value.address1||value.street||value.line1,value.address2||value.line2,value.city,value.state||value.province,value.postal_code||value.zip,value.country].filter(Boolean).join(', ');
+};
+const kdeValue = (obj,...keys) => {
+ const source=obj&&typeof obj==='object'?obj:{};
+ for(const key of keys){if(source[key]!==undefined&&source[key]!==null&&source[key]!=='')return source[key];}
+ const match=Object.keys(source).find(k=>keys.some(key=>k.toLowerCase()===key.toLowerCase()));
+ return match?source[match]:'';
+};
+const jsonText = value => value&&Object.keys(value).length?JSON.stringify(value):'';
+async function fetchOrgRows(table,orgId,dateColumn,from,to){
+ const rows=[];let start=0;
+ while(true){
+  let query=supabase.from(table).select('*').eq('organization_id',orgId).order(dateColumn||'created_at',{ascending:true});
+  if(dateColumn&&from)query=query.gte(dateColumn,from);
+  if(dateColumn&&to)query=query.lte(dateColumn,to);
+  const {data,error}=await query.range(start,start+999);
+  if(error)throw error;
+  rows.push(...(data||[]));
+  if(!data||data.length<1000)break;
+  start+=1000;
+ }
+ return rows;
+}
+async function fetchLines(table,fk,ids,orgId){
+ const result=[];
+ for(let i=0;i<ids.length;i+=100){
+  let start=0,done=false;
+  while(!done){
+   const {data,error}=await supabase.from(table).select('*').eq('organization_id',orgId).in(fk,ids.slice(i,i+100)).range(start,start+999);
+   if(error)throw error;
+   result.push(...(data||[]));done=!data||data.length<1000;start+=1000;
+  }
+ }
+ return result;
+}
+function FdaExport({organization}) {
+ const [from,setFrom]=useState(''),[to,setTo]=useState(''),[lotFilter,setLotFilter]=useState(''),[include,setInclude]=useState({receiving:true,shipping:true,transformation:true,lots:true}),[busy,setBusy]=useState(false),[preview,setPreview]=useState(null),[error,setError]=useState('');
+ const selectedCount=Object.values(include).filter(Boolean).length;
+ async function build(e){
+  e.preventDefault();setBusy(true);setError('');setPreview(null);
+  try{
+   const start=from?new Date(from+'T00:00:00').toISOString():null;
+   const end=to?new Date(to+'T23:59:59.999').toISOString():null;
+   if(start&&end&&start>end)throw new Error('The start date must be before the end date.');
+   const needR=include.receiving,needS=include.shipping,needT=include.transformation,needL=include.lots;
+   const [receipts,ships,transforms,lots,products,partners,facilities]=await Promise.all([
+    needR?fetchOrgRows('receiving_events',organization.id,'received_at',start,end):[],
+    needS?fetchOrgRows('shipping_events',organization.id,'shipped_at',start,end):[],
+    needT?fetchOrgRows('transformation_events',organization.id,'performed_at',start,end):[],
+    needL||needR||needS||needT?fetchOrgRows('traceability_lots',organization.id):[],
+    needL||needR||needS||needT?fetchOrgRows('products',organization.id):[],
+    needR||needS||needL?fetchOrgRows('trading_partners',organization.id):[],
+    needR||needS||needT||needL?fetchOrgRows('facilities',organization.id):[]
+   ]);
+   const [rLines,sLines,tInputs,tOutputs]=await Promise.all([
+    needR&&receipts.length?fetchLines('receiving_lines','receiving_event_id',receipts.map(x=>x.id),organization.id):[],
+    needS&&ships.length?fetchLines('shipping_lines','shipping_event_id',ships.map(x=>x.id),organization.id):[],
+    needT&&transforms.length?fetchLines('transformation_inputs','transformation_event_id',transforms.map(x=>x.id),organization.id):[],
+    needT&&transforms.length?fetchLines('transformation_outputs','transformation_event_id',transforms.map(x=>x.id),organization.id):[]
+   ]);
+   const lotMap=new Map(lots.map(x=>[x.id,x])),productMap=new Map(products.map(x=>[x.id,x])),partnerMap=new Map(partners.map(x=>[x.id,x])),facilityMap=new Map(facilities.map(x=>[x.id,x]));
+   const matches=lot=>!lotFilter||String(lot?.traceability_lot_code||'').toLowerCase().includes(lotFilter.trim().toLowerCase());
+   const receivingRows=[],shippingRows=[],transformationRows=[],lotRows=[],gaps=[];
+   const addGap=(cte,event,lot,missing)=>{if(missing.length)gaps.push([cte,event?.id||'',lot?.traceability_lot_code||'',missing.join('; ')]);};
+   if(needR)for(const event of receipts){
+    const lines=rLines.filter(x=>x.receiving_event_id===event.id),selected=lines.filter(x=>matches(lotMap.get(x.lot_id)));
+    if(lotFilter&&!selected.length)continue;
+    for(const line of (selected.length?selected:[null])){
+     const lot=line?lotMap.get(line.lot_id):null,product=lot?productMap.get(lot.product_id):null,supplier=partnerMap.get(event.supplier_id),facility=facilityMap.get(event.facility_id),kde={...(event.fda_kde||{}),...(line?.fda_kde||{}),...(lot?.fda_kde||{})};
+     const row={'Event Date':event.received_at,'Traceability Lot Code':lot?.traceability_lot_code||'','TLC Source':lot?.tlc_source||'','Product Description':product?.description||product?.name||'','GTIN':product?.gtin||'','Quantity':line?.quantity??'','Unit of Measure':line?.unit_of_measure||lot?.unit_of_measure||'','Supplier Name':supplier?.name||'','Supplier FDA Facility Identifier':supplier?.fda_facility_id||'','Supplier Address':addr(supplier?.address),'Receiving Location Description':event.receiving_location_description||kdeValue(kde,'receiving_location_description','location_description'),'Receiving Facility Name':facility?.name||'','Receiving Facility Address':addr(facility?.address),'Reference Document Type':kdeValue(kde,'reference_document_type'),'Reference Document Number':event.reference_document_number||kdeValue(kde,'reference_document_number'),'Carrier':event.carrier_name||'','Source Lot Code':lot?.source_lot_code||'','Scanned Code':line?.scanned_code_value||'','KDE Details (JSON)':jsonText(kde)};
+     receivingRows.push(row);addGap('Receiving',event,lot,['Traceability lot code','Product description','Quantity','Unit of measure','Supplier name','Supplier address','Receiving location description','Reference document type'].filter((k,i)=>[row['Traceability Lot Code'],row['Product Description'],row.Quantity,row['Unit of Measure'],row['Supplier Name'],row['Supplier Address'],row['Receiving Location Description'],row['Reference Document Type']][i]===''));
+    }
+   }
+   if(needS)for(const event of ships){
+    const lines=sLines.filter(x=>x.shipping_event_id===event.id),selected=lines.filter(x=>matches(lotMap.get(x.lot_id)));
+    if(lotFilter&&!selected.length)continue;
+    for(const line of(selected.length?selected:[null])){
+     const lot=line?lotMap.get(line.lot_id):null,product=lot?productMap.get(lot.product_id):null,customer=partnerMap.get(event.customer_id),facility=facilityMap.get(event.facility_id),kde={...(event.fda_kde||{}),...(line?.fda_kde||{}),...(lot?.fda_kde||{})};
+     const row={'Event Date':event.shipped_at,'Traceability Lot Code':lot?.traceability_lot_code||'','Product Description':product?.description||product?.name||'','GTIN':product?.gtin||'','Quantity':line?.quantity??'','Unit of Measure':line?.unit_of_measure||lot?.unit_of_measure||'','Ship-From Location Description':event.ship_from_location_description||'','Ship-From Facility Name':facility?.name||'','Ship-From Address':addr(facility?.address),'Ship-To Location Description':event.ship_to_location_description||'','Recipient Name':customer?.name||'','Recipient FDA Facility Identifier':customer?.fda_facility_id||'','Recipient Address':addr(customer?.address),'Reference Document Type':kdeValue(kde,'reference_document_type'),'Reference Document Number':event.shipment_reference||kdeValue(kde,'reference_document_number'),'Carrier':event.carrier_name||'','Scanned Code':line?.scanned_code_value||'','KDE Details (JSON)':jsonText(kde)};
+     shippingRows.push(row);addGap('Shipping',event,lot,['Traceability lot code','Product description','Quantity','Unit of measure','Ship-from location description','Ship-to location description','Recipient name','Recipient address','Reference document type'].filter((k,i)=>[row['Traceability Lot Code'],row['Product Description'],row.Quantity,row['Unit of Measure'],row['Ship-From Location Description'],row['Ship-To Location Description'],row['Recipient Name'],row['Recipient Address'],row['Reference Document Type']][i]===''));
+    }
+   }
+   if(needT)for(const event of transforms){
+    const ins=tInputs.filter(x=>x.transformation_event_id===event.id&&matches(lotMap.get(x.lot_id))),outs=tOutputs.filter(x=>x.transformation_event_id===event.id&&matches(lotMap.get(x.lot_id)));
+    if(lotFilter&&!ins.length&&!outs.length)continue;
+    const pairs=ins.length&&outs.length?ins.flatMap(input=>outs.map(output=>[input,output])):ins.length?ins.map(x=>[x,null]):outs.length?outs.map(x=>[null,x]):[[null,null]];
+    for(const [input,output] of pairs){
+     const inLot=input?lotMap.get(input.lot_id):null,outLot=output?lotMap.get(output.lot_id):null,inProduct=inLot?productMap.get(inLot.product_id):null,outProduct=outLot?productMap.get(outLot.product_id):null,facility=facilityMap.get(event.facility_id),kde={...(event.fda_kde||{}),...(input?.fda_kde||{}),...(output?.fda_kde||{})};
+     const row={'Event Date':event.performed_at,'Transformation Description':event.process_name||'','Production Batch Code':event.production_batch_code||'','Facility Name':facility?.name||'','Facility Address':addr(facility?.address),'Input Traceability Lot Code':inLot?.traceability_lot_code||'','Input Product Description':inProduct?.description||inProduct?.name||'','Input Quantity Used':input?.quantity_used??'','Input Unit of Measure':input?.unit_of_measure||inLot?.unit_of_measure||'','Output Traceability Lot Code':outLot?.traceability_lot_code||'','Output Product Description':outProduct?.description||outProduct?.name||'','Output Quantity Produced':output?.quantity_produced??'','Output Unit of Measure':output?.unit_of_measure||outLot?.unit_of_measure||'','Output TLC Source':outLot?.tlc_source||'','Reference Document Type':kdeValue(kde,'reference_document_type'),'Reference Document Number':kdeValue(kde,'reference_document_number'),'KDE Details (JSON)':jsonText(kde)};
+     transformationRows.push(row);addGap('Transformation',event,outLot||inLot,['Transformation description','Facility address','Input traceability lot code','Output traceability lot code','Input quantity','Output quantity'].filter((k,i)=>[row['Transformation Description'],row['Facility Address'],row['Input Traceability Lot Code'],row['Output Traceability Lot Code'],row['Input Quantity Used'],row['Output Quantity Produced']][i]===''));
+    }
+   }
+   if(needL)for(const lot of lots.filter(matches)){
+    const product=productMap.get(lot.product_id),facility=facilityMap.get(lot.facility_id),supplier=partnerMap.get(lot.supplier_id);
+    lotRows.push({'Traceability Lot Code':lot.traceability_lot_code,'Source Lot Code':lot.source_lot_code||'','Product Description':product?.description||product?.name||'','GTIN':product?.gtin||'','Commodity':product?.commodity||'','Food Traceability List Flag':product?.food_traceability_listed?'Yes':'No','Quantity on Record':lot.quantity??'','Unit of Measure':lot.unit_of_measure||'','TLC Source':lot.tlc_source||'','TLC Source Reference':lot.tlc_source_reference||'','Facility':facility?.name||'','Supplier':supplier?.name||'','Harvest / Production Date':lot.harvest_or_production_date||'','Received Date':lot.received_date||'','Expiration Date':lot.expiration_date||'','Lot Status':lot.lot_status,'KDE Details (JSON)':jsonText(lot.fda_kde)});
+   }
+   const counts={receiving:receivingRows.length,shipping:shippingRows.length,transformation:transformationRows.length,lots:lotRows.length,gaps:gaps.length};
+   setPreview({receivingRows,shippingRows,transformationRows,lotRows,gaps,counts,generatedAt:new Date().toISOString(),filters:{from:from||'All dates',to:to||'All dates',lot:lotFilter||'All lot codes'}});
+  }catch(e){setError(e.message||'Unable to prepare the FDA export.');}
+  finally{setBusy(false);}
+ }
+ async function download(){
+  if(!preview)return;setBusy(true);setError('');
+  try{
+   const wb=new ExcelJS.Workbook();wb.creator='RyanTrace';wb.created=new Date();wb.modified=new Date();
+   const addSheet=(name,headers,rows)=>{const ws=wb.addWorksheet(name);ws.addRow(headers);for(const row of rows)ws.addRow(headers.map(h=>row[h]===null||row[h]===undefined?'':row[h]));ws.views=[{state:'frozen',ySplit:1}];ws.autoFilter={from:{row:1,column:1},to:{row:1,column:headers.length}};ws.getRow(1).font={bold:true,color:{argb:'FFFFFFFF'}};ws.getRow(1).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF244C36'}};ws.columns=headers.map(h=>({width:Math.min(34,Math.max(14,h.length+3))}));return ws;};
+   if(include.receiving)addSheet('Receiving',FDA_SHEETS.receiving,preview.receivingRows);
+   if(include.shipping)addSheet('Shipping',FDA_SHEETS.shipping,preview.shippingRows);
+   if(include.transformation)addSheet('Transformation',FDA_SHEETS.transformation,preview.transformationRows);
+   if(include.lots)addSheet('Traceability Lots',FDA_SHEETS.lots,preview.lotRows);
+   addSheet('Data Gaps',['CTE','Event ID','Traceability Lot Code','Fields to review'],preview.gaps.map(x=>({'CTE':x[0],'Event ID':x[1],'Traceability Lot Code':x[2],'Fields to review':x[3]})));
+   const guide=wb.addWorksheet('Read Me');[['RyanTrace FDA Traceability Export'],['Organization',organization.name],['Generated',preview.generatedAt],['Date range',preview.filters.from+' through '+preview.filters.to],['Lot-code filter',preview.filters.lot],['Purpose','Electronic sortable working export of records currently stored in RyanTrace.'],['Important','Review the FDA request and confirm applicable CTEs, KDEs, exemptions, and scope before submission. This workbook does not certify compliance.'],['KDE mapping','Structured overrides stored in event, line, or lot fda_kde JSON fields are also included in KDE Details (JSON).'],['Data gaps','Use the Data Gaps tab to identify incomplete records. The list is a review aid, not a legal determination of required KDEs.'],['Regulation','21 CFR Part 1 Subpart S; see FDA Food Traceability Rule resources.']].forEach(row=>guide.addRow(row));guide.getColumn(1).width=26;guide.getColumn(2).width=110;guide.getRow(1).font={bold:true,size:16};
+   const buffer=await wb.xlsx.writeBuffer();const blob=new Blob([buffer],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='RyanTrace-FSMA204-'+new Date().toISOString().slice(0,10)+'.xlsx';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
+  }catch(e){setError(e.message||'Unable to create the Excel workbook.');}
+  finally{setBusy(false);}
+ }
+ const toggle=(key)=>setInclude(v=>({...v,[key]:!v[key]}));
+ return <div className="module-page"><div className="eyebrow dark">FSMA 204 / FDA RECORDS REQUEST</div><h1>FDA traceability export</h1><p>Prepare an electronic sortable Excel workbook from the receiving, shipping, transformation, and lot records in this organization.</p>
+  <div className="panel form-panel"><div className="panel-head"><div><div className="eyebrow dark">EXPORT SCOPE</div><h3>Choose records to include</h3></div><span className="date-chip">Excel workbook (.xlsx)</span></div>
+   <form onSubmit={build}><div className="export-filters"><label>Start date<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>End date<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label><label>Lot code contains<input value={lotFilter} onChange={e=>setLotFilter(e.target.value)} placeholder="Optional lot code"/></label></div>
+    <div className="export-checks">{[['receiving','Receiving CTE'],['shipping','Shipping CTE'],['transformation','Transformation CTE'],['lots','Traceability lot register']].map(([key,label])=><label key={key}><input type="checkbox" checked={include[key]} onChange={()=>toggle(key)}/>{label}</label>)}</div>
+    <div className="export-actions"><button className="primary" type="submit" disabled={busy||selectedCount===0}>{busy?'Preparing…':<><Search size={15}/> Preview records</>}</button>{preview&&<button className="secondary" type="button" onClick={download} disabled={busy}><Download size={15}/> Download Excel workbook</button>}</div>
+   </form>{error&&<div className="notice" role="alert">{error}</div>}
+  </div>
+  {preview&&<><div className="export-summary"><div className="export-summary-head"><div><div className="eyebrow dark">EXPORT PREVIEW</div><h3>Records ready for review</h3></div><span className="success-note"><CheckCircle2 size={14}/> Preview prepared</span></div><div className="export-counts">{[['Receiving',preview.counts.receiving],['Shipping',preview.counts.shipping],['Transformation',preview.counts.transformation],['Lots',preview.counts.lots],['Data gaps',preview.counts.gaps]].map(([k,v])=><div key={k}><b>{v}</b><small>{k}</small></div>)}</div><p className="muted">Filters: {preview.filters.from} through {preview.filters.to} · Lot code: {preview.filters.lot}</p>{preview.gaps.length>0?<div className="notice"><AlertTriangle size={15}/> {preview.gaps.length} record(s) have fields to review. Check the Data Gaps tab before sending records to FDA.</div>:<div className="success-note">No missing fields were detected by the basic RyanTrace review checks.</div>}<button className="primary export-download" onClick={download} disabled={busy}><Download size={15}/> Download sortable Excel workbook</button></div></>}
+  <div className="panel export-guidance"><h3>What the export contains</h3><ul><li>Separate sortable tabs for selected CTE records and traceability lots.</li><li>A Data Gaps tab listing blank fields in the current records.</li><li>A Read Me tab describing the export scope, record mapping, and review limitations.</li><li>Existing structured KDE values are preserved in a JSON details column.</li></ul><p>FDA requests may be limited to specified foods, date ranges, or traceability lot codes. Export only the requested scope and include any additional records or explanations FDA asks for.</p><a href="https://www.fda.gov/food/food-safety-modernization-act-fsma/fsma-final-rule-requirements-additional-traceability-records-certain-foods" target="_blank" rel="noreferrer">FDA Food Traceability Rule and spreadsheet resources</a></div>
+ </div>;
+}
+
 function ModulePage({path,organization,session}) {
  if(path==='/traceability')return <Traceability organization={organization}/>;
+ if(path==='/fda-export')return <FdaExport organization={organization}/>;
  if(path==='/labels')return <Labels organization={organization}/>;
  const key=path==='/'?'':path.slice(1);
  const config=configs[key];
