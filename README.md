@@ -1,4 +1,4 @@
-# TRACEFOOD
+# RyanTrace
 
 Responsive food traceability application starter for a food manufacturer / processor.
 
