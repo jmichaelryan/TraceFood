@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { zipSync, strToU8 } from 'fflate';
 import { NavLink, Route, Routes, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Truck, Package, Factory, Warehouse, ClipboardList, Tags, Ship, Search, ShieldCheck, Users, Settings, Menu, LogOut, Bell, ChevronRight, Building2, Plus, RefreshCw, Printer, AlertTriangle, FileSpreadsheet, Download, CheckCircle2 } from 'lucide-react';
+import { LayoutDashboard, Truck, Package, Factory, Warehouse, ClipboardList, Tags, Ship, Search, ShieldCheck, Users, UserPlus, Settings, Menu, LogOut, Bell, ChevronRight, Building2, Plus, RefreshCw, Printer, AlertTriangle, FileSpreadsheet, Download, CheckCircle2 } from 'lucide-react';
 import { supabase } from './supabase';
 
 const nav = [
@@ -17,6 +17,7 @@ const nav = [
   {label:'Food Safety',path:'/food-safety',icon:ShieldCheck},
   {label:'Recalls',path:'/recalls',icon:ClipboardList},
   {label:'Suppliers & Customers',path:'/partners',icon:Users},
+  {label:'Employee Management',path:'/employees',icon:UserPlus},
   {label:'Facilities & Settings',path:'/settings',icon:Settings}
 ];
 
@@ -313,10 +314,27 @@ function FdaExport({organization}) {
  </div>;
 }
 
+
+function EmployeeManagement({organization,session}) {
+ const [employees,setEmployees]=useState([]),[email,setEmail]=useState(''),[role,setRole]=useState('operator'),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+ const load=useCallback(async()=>{setBusy(true);setError('');try{const {data,error}=await supabase.functions.invoke('manage-employees',{body:{action:'list',organization_id:organization.id}});if(error)throw error;if(data?.error)throw new Error(data.error);setEmployees(data.employees||[]);}catch(e){setError(e.message||'Unable to load employees.');}finally{setBusy(false);}},[organization.id]);
+ useEffect(()=>{load();},[load]);
+ async function invite(e){e.preventDefault();if(busy)return;setBusy(true);setError('');setNotice('');try{const {data,error}=await supabase.functions.invoke('manage-employees',{body:{action:'invite',organization_id:organization.id,email:email.trim().toLowerCase(),role}});if(error)throw error;if(data?.error)throw new Error(data.error);setNotice(data.message||'Employee added.');setEmail('');await load();}catch(e){setError(e.message||'Unable to invite employee.');}finally{setBusy(false);}}
+ async function changeRole(userId,nextRole){if(busy)return;setBusy(true);setError('');setNotice('');try{const {data,error}=await supabase.functions.invoke('manage-employees',{body:{action:'update_role',organization_id:organization.id,user_id:userId,role:nextRole}});if(error)throw error;if(data?.error)throw new Error(data.error);setNotice('Employee role updated.');await load();}catch(e){setError(e.message||'Unable to update role.');}finally{setBusy(false);}}
+ async function removeEmployee(employee){if(busy||!window.confirm('Remove '+employee.email+' from this organization? Their sign-in account and access to other organizations will not be deleted.'))return;setBusy(true);setError('');setNotice('');try{const {data,error}=await supabase.functions.invoke('manage-employees',{body:{action:'remove',organization_id:organization.id,user_id:employee.user_id}});if(error)throw error;if(data?.error)throw new Error(data.error);setNotice('Employee removed from this organization.');await load();}catch(e){setError(e.message||'Unable to remove employee.');}finally{setBusy(false);}}
+ if(organization.role!=='admin')return <div className="module-page"><h1>Administrator access required</h1><p>Only organization administrators can invite employees or change their roles.</p></div>;
+ return <div className="module-page"><div className="eyebrow dark">WORKSPACE ACCESS</div><h1>Employee management</h1><p>Invite employees to this company and control what they can do in RyanTrace.</p>
+ <div className="panel form-panel"><div className="panel-head"><div><div className="eyebrow dark">NEW EMPLOYEE</div><h3>Invite an employee</h3></div></div><form className="employee-invite-form" onSubmit={invite}><label>Employee email<input type="email" required value={email} onChange={e=>setEmail(e.target.value)} placeholder="employee@company.com"/></label><label>Access role<select value={role} onChange={e=>setRole(e.target.value)}><option value="operator">Operator</option><option value="manager">Manager</option><option value="admin">Administrator</option></select></label><button className="primary" disabled={busy||!email.trim()}>{busy?'Working…':<><UserPlus size={15}/> Send invitation</>}</button></form><p className="muted">New employees receive an email invitation to sign in. Existing RyanTrace accounts can be added directly to this company.</p>{error&&<div className="notice" role="alert">{error}</div>}{notice&&<div className="success-note" role="status">{notice}</div>}</div>
+ <div className="panel records-panel"><div className="panel-head"><div><div className="eyebrow dark">COMPANY ACCESS</div><h3>Employees ({employees.length})</h3></div><button className="secondary" onClick={load} disabled={busy}><RefreshCw size={14}/> Refresh</button></div>{busy&&employees.length===0?<p>Loading employees…</p>:employees.length===0?<div className="empty-state compact"><p>No employees have been added yet.</p></div>:<div className="table-wrap"><table><thead><tr><th>Email</th><th>Role</th><th>Account status</th><th>Added</th><th></th></tr></thead><tbody>{employees.map(employee=><tr key={employee.user_id}><td>{employee.email||employee.user_id}</td><td><select aria-label={'Role for '+employee.email} value={employee.role} disabled={busy||employee.user_id===session.user.id} onChange={e=>changeRole(employee.user_id,e.target.value)}><option value="operator">Operator</option><option value="manager">Manager</option><option value="admin">Administrator</option></select></td><td>{employee.confirmed_at?'Active':employee.invited_at?'Invitation pending':'Account created'}</td><td>{employee.created_at?new Date(employee.created_at).toLocaleDateString():'—'}</td><td><button className="delete-link" disabled={busy||employee.user_id===session.user.id} onClick={()=>removeEmployee(employee)}>Remove</button></td></tr>)}</tbody></table></div>}</div>
+ <div className="panel employee-role-guide"><h3>Role permissions</h3><p><b>Operator:</b> View, enter, and edit operational records. Cannot delete records or manage company employees and settings.</p><p><b>Manager:</b> Operator permissions plus delete operational records and access facility settings. Cannot manage employee roles.</p><p><b>Administrator:</b> Full company access, including inviting employees, changing roles, and removing employee access.</p></div>
+ </div>;
+}
+
 function ModulePage({path,organization,session}) {
  if(path==='/traceability')return <Traceability organization={organization}/>;
  if(path==='/fda-export')return <FdaExport organization={organization}/>;
  if(path==='/labels')return <Labels organization={organization}/>;
+ if(path==='/employees')return <EmployeeManagement organization={organization} session={session}/>;
  const key=path==='/'?'':path.slice(1);
  if(path==='/settings'&&organization.role==='operator')return <div className="module-page"><h1>Manager access required</h1><p>Facility and company settings are available to managers and administrators.</p></div>;
  const config=configs[key];
@@ -326,7 +344,7 @@ function ModulePage({path,organization,session}) {
 
 export default function Dashboard({session}) {
  const [mobileOpen,setMobileOpen]=useState(false),[organization,setOrganization]=useState(null),[loadingOrg,setLoadingOrg]=useState(true),[orgError,setOrgError]=useState('');
- const location=useLocation();const visibleNav=organization?nav.filter(n=>organization.role!=='operator'||n.path!=='/settings'):nav;
+ const location=useLocation();const visibleNav=organization?nav.filter(n=>(organization.role!=='operator'||n.path!=='/settings')&&(organization.role==='admin'||n.path!=='/employees')):nav;
  const current=nav.find(n=>n.path===location.pathname);
  const loadOrganization=useCallback(async()=>{setLoadingOrg(true);setOrgError('');try{const {data,error}=await supabase.from('organization_memberships').select('organization_id,role,organizations(id,name)').eq('user_id',session.user.id);if(error)throw error;const membership=(data||[]).find(r=>r.organizations);setOrganization(membership?{...membership.organizations,role:membership.role}:null);}catch(e){setOrgError(e.message||'Unable to load organization membership.');}finally{setLoadingOrg(false);}},[session.user.id]);
  useEffect(()=>{loadOrganization();},[loadOrganization]);
