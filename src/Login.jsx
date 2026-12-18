@@ -17,10 +17,11 @@ export default function Login({ configurationMissing = false }) {
   return <main className="auth-page">
     <section className="auth-brand"><div className="brand-mark"><Leaf size={26}/></div><div className="eyebrow">FOOD SAFETY · TRACEABILITY · CONTROL</div><h1>Know every lot.<br/><em>Trust every step.</em></h1><p>One connected workspace for receiving, production, inventory, shipping, and traceability records.</p><div className="trust"><ShieldCheck size={17}/> Built with tenant-scoped access and Supabase authentication</div></section>
     <section className="auth-panel"><div className="auth-card"><div className="mobile-brand"><Leaf/> RyanTrace</div><div className="eyebrow dark">SECURE WORKSPACE</div>
-      <h2>{configurationMissing ? 'Connect your database' : mode === 'signin' ? 'Welcome back' : 'Create your account'}</h2>
+      <h2>{configurationMissing ? 'Connect your database' : mode === 'signin' ? 'Welcome to RyanTrace' : 'Create your account'}</h2>
+      <p>Food Traceability &amp; Compliance Management</p><p>Secure. Traceable. Connected.</p>
       {configurationMissing ? <p className="notice">The application is ready, but its Supabase environment settings are missing. Configure the Vercel Supabase environment settings.</p> :
       <form onSubmit={submit}><label>Email address<input type="email" required autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@company.com"/></label><label>Password<input type="password" required minLength="8" autoComplete={mode==='signin'?'current-password':'new-password'} value={password} onChange={e=>setPassword(e.target.value)} placeholder="At least 8 characters"/></label><button className="primary full" disabled={busy}>{busy ? 'Please wait…' : mode === 'signin' ? 'Sign in securely' : 'Create account'}</button>{message && <div className="notice" role="status">{message}</div>}</form>}
       {!configurationMissing && <button className="text-button" onClick={()=>{setMode(mode==='signin'?'signup':'signin');setMessage('')}}>{mode==='signin' ? 'New to RyanTrace? Create an account' : 'Already registered? Sign in'}</button>}
-      <div className="fineprint">Access is controlled by your organization’s account and database permissions.</div>
+      <div className="fineprint">Access is controlled by your organization’s account and database permissions.</div><div className="fineprint">© {new Date().getFullYear()} RyanTrace. All rights reserved.</div>
     </div></section></main>;
 }
