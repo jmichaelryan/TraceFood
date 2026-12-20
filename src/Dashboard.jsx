@@ -14,6 +14,7 @@ const nav = [
   {label:'Labels & Scanning',path:'/labels',icon:Tags},
   {label:'Traceability',path:'/traceability',icon:Search},
   {label:'FDA Traceability Export',path:'/fda-export',icon:FileSpreadsheet},
+  {label:'Temperature Reports',path:'/temperature-reports',icon:FileSpreadsheet},
   {label:'Food Safety',path:'/food-safety',icon:ShieldCheck},
   {label:'Recalls',path:'/recalls',icon:ClipboardList},
   {label:'Suppliers & Customers',path:'/partners',icon:Users},
@@ -185,6 +186,56 @@ async function fetchLines(table,fk,ids,orgId){
  }
  return result;
 }
+function downloadWorkbook(sheetDefs,filename){
+   const esc=value=>String(value??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
+   const colName=n=>{let s='';while(n){const r=(n-1)%26;s=String.fromCharCode(65+r)+s;n=Math.floor((n-1)/26);}return s;};
+   const files={};
+   const sheetXml=(sheet)=>{
+    const allRows=[sheet.headers,...sheet.rows],lastCol=colName(sheet.headers.length),lastRow=allRows.length;
+    const cols=sheet.headers.map((h,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+Math.min(42,Math.max(14,String(h).length+3))+'" customWidth="1"/>').join('');
+    const rows=allRows.map((row,ri)=>'<row r="'+(ri+1)+'">'+row.map((v,ci)=>{
+      const ref=colName(ci+1)+(ri+1),style=ri===0?' s="1"':'';
+      if(typeof v==='number'&&Number.isFinite(v))return '<c r="'+ref+'"'+style+'><v>'+v+'</v></c>';
+      if(typeof v==='boolean')return '<c r="'+ref+'" t="b"'+style+'><v>'+(v?'1':'0')+'</v></c>';
+      return '<c r="'+ref+'" t="inlineStr"'+style+'><is><t xml:space="preserve">'+esc(v)+'</t></is></c>';
+    }).join('')+'</row>').join('');
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
+     '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'+
+     '<dimension ref="A1:'+lastCol+lastRow+'"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'+
+     '<sheetFormatPr defaultRowHeight="18"/><cols>'+cols+'</cols><sheetData>'+rows+'</sheetData><autoFilter ref="A1:'+lastCol+lastRow+'"/></worksheet>';
+   };
+   sheetDefs.forEach((sheet,i)=>{files['xl/worksheets/sheet'+(i+1)+'.xml']=strToU8(sheetXml(sheet));});
+   const sheetNodes=sheetDefs.map((s,i)=>'<sheet name="'+esc(s.name)+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>').join('');
+   const rels=sheetDefs.map((s,i)=>'<Relationship Id="rId'+(i+1)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>').join('')+
+    '<Relationship Id="rId'+(sheetDefs.length+1)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>';
+   files['[Content_Types].xml']=strToU8('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'+sheetDefs.map((s,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('')+'</Types>');
+   files['_rels/.rels']=strToU8('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
+   files['xl/workbook.xml']=strToU8('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'+sheetNodes+'</sheets></workbook>');
+   files['xl/_rels/workbook.xml.rels']=strToU8('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+rels+'</Relationships>');
+   files['xl/styles.xml']=strToU8('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><name val="Calibri"/><sz val="11"/></font><font><name val="Calibri"/><sz val="11"/><b/><color rgb="FFFFFFFF"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF244C36"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>');
+   const buffer=zipSync(files,{level:6});const blob=new Blob([buffer],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
+}
+function TemperatureReports({organization}){
+ const [from,setFrom]=useState(''),[to,setTo]=useState(''),[mode,setMode]=useState('history'),[unit,setUnit]=useState('F'),[min,setMin]=useState(''),[max,setMax]=useState(''),[report,setReport]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const headers=['Event Type','Event Date','Shipment Reference','Traceability Lot Codes','Facility','Supplier / Customer','Temperature','Temperature Unit','Comparison Temperature','Comparison Unit','Minimum','Maximum','Status'];
+ async function build(e){e.preventDefault();setBusy(true);setError('');setReport(null);try{
+ const start=from?new Date(from+'T00:00:00').toISOString():null,end=to?new Date(to+'T23:59:59.999').toISOString():null;
+ if(start&&end&&start>end)throw Error('Start date must precede end date.');
+ const low=min===''?null:Number(min),high=max===''?null:Number(max);
+ if(mode==='exceptions'&&(low===null&&high===null))throw Error('Enter at least one temperature limit.');
+ if((low!==null&&!Number.isFinite(low))||(high!==null&&!Number.isFinite(high))||(low!==null&&high!==null&&low>high))throw Error('Enter valid temperature limits.');
+ const [receipts,ships,lots,partners,facilities]=await Promise.all([fetchOrgRows('receiving_events',organization.id,'received_at',start,end),fetchOrgRows('shipping_events',organization.id,'shipped_at',start,end),fetchOrgRows('traceability_lots',organization.id),fetchOrgRows('trading_partners',organization.id),fetchOrgRows('facilities',organization.id)]);
+ const [rl,sl]=await Promise.all([receipts.length?fetchLines('receiving_lines','receiving_event_id',receipts.map(x=>x.id),organization.id):[],ships.length?fetchLines('shipping_lines','shipping_event_id',ships.map(x=>x.id),organization.id):[]]);
+ const lm=new Map(lots.map(x=>[x.id,x.traceability_lot_code])),pm=new Map(partners.map(x=>[x.id,x.name])),fm=new Map(facilities.map(x=>[x.id,x.name]));
+ const rows=[];for(const [kind,events,lines,fk,key,date,ref,partner] of [['Receiving',receipts,rl,'receiving_event_id','incoming_temperature','received_at','reference_document_number','supplier_id'],['Shipping',ships,sl,'shipping_event_id','shipping_temperature','shipped_at','shipment_reference','customer_id']])for(const event of events){
+ const raw=event[key],u=event.temperature_unit,valid=raw!=null&&['F','C'].includes(u)&&Number.isFinite(Number(raw));const n=valid?Number(raw):null;const converted=n===null?null:u===unit?n:unit==='F'?n*9/5+32:(n-32)*5/9;const status=raw==null?'Missing reading':!valid?'Invalid reading':low!==null&&converted<low-1e-9?'Below minimum':high!==null&&converted>high+1e-9?'Above maximum':low===null&&high===null?'Recorded':'Within limits';
+ rows.push([kind,event[date],event[ref]||'', [...new Set(lines.filter(l=>l[fk]===event.id).map(l=>lm.get(l.lot_id)).filter(Boolean))].join(', '),fm.get(event.facility_id)||'',pm.get(event[partner])||'',n??'',u||'',converted===null?'':Number(converted.toFixed(4)),unit,low??'',high??'',status]);}
+ rows.sort((a,b)=>String(b[1]).localeCompare(String(a[1])));setReport({mode,rows:mode==='exceptions'?rows.filter(r=>['Missing reading','Invalid reading','Below minimum','Above maximum'].includes(r[12])):rows,from,to,unit,low,high});
+ }catch(e){setError(e.message);}finally{setBusy(false);}}
+ function download(){try{downloadWorkbook([{name:report.mode==='exceptions'?'Temperature Exceptions':'Temperature History',headers,rows:report.rows},{name:'Report Settings',headers:['Field','Value'],rows:[['Organization',organization.name],['From',report.from||'All dates'],['To',report.to||'All dates'],['Comparison unit',report.unit],['Minimum',report.low??'Not set'],['Maximum',report.high??'Not set'],['Scope','One reading per shipment event; limits are user-selected, not product-specific.']]}],'RyanTrace-Temperature-'+report.mode+'-'+new Date().toISOString().slice(0,10)+'.xlsx');}catch(e){setError(e.message);}}
+ return <div className="module-page"><h1>Temperature Reports</h1><p>Review shipment temperatures and exceptions using limits appropriate for your products.</p><div className="panel form-panel"><form className="record-form" onSubmit={build}><div className="field-grid"><label>Report type<select value={mode} onChange={e=>{setMode(e.target.value);setReport(null);}}><option value="history">Temperature History</option><option value="exceptions">Temperature Exceptions</option></select></label><label>From<input type="date" value={from} onChange={e=>{setFrom(e.target.value);setReport(null);}}/></label><label>To<input type="date" value={to} onChange={e=>{setTo(e.target.value);setReport(null);}}/></label><label>Comparison unit<select value={unit} onChange={e=>{setUnit(e.target.value);setReport(null);}}><option value="F">°F</option><option value="C">°C</option></select></label><label>Minimum temperature<input type="number" step="any" value={min} onChange={e=>{setMin(e.target.value);setReport(null);}}/></label><label>Maximum temperature<input type="number" step="any" value={max} onChange={e=>{setMax(e.target.value);setReport(null);}}/></label></div><button className="primary" disabled={busy}>{busy?'Generating…':'Generate report'}</button></form>{error&&<div className="notice">{error}</div>}</div>{report&&<div className="panel records-panel"><div className="panel-head"><h3>{report.rows.length} report records</h3><button className="secondary" onClick={download}>Download Excel</button></div><div className="table-wrap"><table><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{report.rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j}>{v}</td>)}</tr>)}</tbody></table></div></div>}</div>;
+}
+
 function FdaExport({organization}) {
  const [from,setFrom]=useState(''),[to,setTo]=useState(''),[lotStart,setLotStart]=useState(''),[lotEnd,setLotEnd]=useState(''),[lotFilter,setLotFilter]=useState(''),[include,setInclude]=useState({receiving:true,shipping:true,transformation:true,lots:true}),[busy,setBusy]=useState(false),[preview,setPreview]=useState(null),[error,setError]=useState('');
  const selectedCount=Object.values(include).filter(Boolean).length;
@@ -279,33 +330,7 @@ function FdaExport({organization}) {
     {Field:'Data gaps',Value:'Use the Data Gaps tab to identify incomplete records. The list is a review aid, not a legal determination of required KDEs.'},
     {Field:'Regulation',Value:'21 CFR Part 1 Subpart S; see FDA Food Traceability Rule resources.'}
    ]);
-   const esc=value=>String(value??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
-   const colName=n=>{let s='';while(n){const r=(n-1)%26;s=String.fromCharCode(65+r)+s;n=Math.floor((n-1)/26);}return s;};
-   const files={};
-   const sheetXml=(sheet)=>{
-    const allRows=[sheet.headers,...sheet.rows],lastCol=colName(sheet.headers.length),lastRow=allRows.length;
-    const cols=sheet.headers.map((h,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+Math.min(42,Math.max(14,String(h).length+3))+'" customWidth="1"/>').join('');
-    const rows=allRows.map((row,ri)=>'<row r="'+(ri+1)+'">'+row.map((v,ci)=>{
-      const ref=colName(ci+1)+(ri+1),style=ri===0?' s="1"':'';
-      if(typeof v==='number'&&Number.isFinite(v))return '<c r="'+ref+'"'+style+'><v>'+v+'</v></c>';
-      if(typeof v==='boolean')return '<c r="'+ref+'" t="b"'+style+'><v>'+(v?'1':'0')+'</v></c>';
-      return '<c r="'+ref+'" t="inlineStr"'+style+'><is><t xml:space="preserve">'+esc(v)+'</t></is></c>';
-    }).join('')+'</row>').join('');
-    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'+
-     '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'+
-     '<dimension ref="A1:'+lastCol+lastRow+'"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'+
-     '<sheetFormatPr defaultRowHeight="18"/><cols>'+cols+'</cols><sheetData>'+rows+'</sheetData><autoFilter ref="A1:'+lastCol+lastRow+'"/></worksheet>';
-   };
-   sheetDefs.forEach((sheet,i)=>{files['xl/worksheets/sheet'+(i+1)+'.xml']=strToU8(sheetXml(sheet));});
-   const sheetNodes=sheetDefs.map((s,i)=>'<sheet name="'+esc(s.name)+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>').join('');
-   const rels=sheetDefs.map((s,i)=>'<Relationship Id="rId'+(i+1)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>').join('')+
-    '<Relationship Id="rId'+(sheetDefs.length+1)+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>';
-   files['[Content_Types].xml']=strToU8('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'+sheetDefs.map((s,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('')+'</Types>');
-   files['_rels/.rels']=strToU8('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
-   files['xl/workbook.xml']=strToU8('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'+sheetNodes+'</sheets></workbook>');
-   files['xl/_rels/workbook.xml.rels']=strToU8('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+rels+'</Relationships>');
-   files['xl/styles.xml']=strToU8('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><name val="Calibri"/><sz val="11"/></font><font><name val="Calibri"/><sz val="11"/><b/><color rgb="FFFFFFFF"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF244C36"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>');
-   const buffer=zipSync(files,{level:6});const blob=new Blob([buffer],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download='RyanTrace-FSMA204-'+new Date().toISOString().slice(0,10)+'.xlsx';document.body.appendChild(a);a.click();a.remove();URL.revokeObjectURL(url);
+   downloadWorkbook(sheetDefs,'RyanTrace-FSMA204-'+new Date().toISOString().slice(0,10)+'.xlsx');
   }catch(e){setError(e.message||'Unable to create the Excel workbook.');}
   finally{setBusy(false);}
  }
@@ -350,6 +375,7 @@ function FacilitySettings({organization,session}) {
 
 function ModulePage({path,organization,session}) {
  if(path==='/traceability')return <Traceability organization={organization}/>;
+ if(path==='/temperature-reports')return ['admin','manager'].includes(organization.role)?<TemperatureReports organization={organization}/>:<div>Manager access required.</div>;
  if(path==='/fda-export')return ['admin','manager'].includes(organization.role)?<FdaExport organization={organization}/>:<div>Manager access required.</div>;
  if(path==='/labels')return <Labels organization={organization}/>;
  if(path==='/employees')return <EmployeeManagement organization={organization} session={session}/>;
@@ -363,7 +389,7 @@ function ModulePage({path,organization,session}) {
 
 export default function Dashboard({session}) {
  const [mobileOpen,setMobileOpen]=useState(false),[organization,setOrganization]=useState(null),[loadingOrg,setLoadingOrg]=useState(true),[orgError,setOrgError]=useState('');
- const location=useLocation();const visibleNav=organization?nav.filter(n=>(organization.role!=='operator'||!['/settings','/fda-export'].includes(n.path))&&(organization.role==='admin'||n.path!=='/employees')):nav;
+ const location=useLocation();const visibleNav=organization?nav.filter(n=>(organization.role!=='operator'||!['/settings','/fda-export','/temperature-reports'].includes(n.path))&&(organization.role==='admin'||n.path!=='/employees')):nav;
  const current=nav.find(n=>n.path===location.pathname);
  const loadOrganization=useCallback(async()=>{setLoadingOrg(true);setOrgError('');try{const {data,error}=await supabase.from('organization_memberships').select('organization_id,role,organizations(id,name)').eq('user_id',session.user.id);if(error)throw error;const membership=(data||[]).find(r=>r.organizations);setOrganization(membership?{...membership.organizations,role:membership.role}:null);}catch(e){setOrgError(e.message||'Unable to load organization membership.');}finally{setLoadingOrg(false);}},[session.user.id]);
  useEffect(()=>{loadOrganization();},[loadOrganization]);
