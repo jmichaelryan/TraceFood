@@ -288,7 +288,7 @@ function FdaExport({organization}) {
    const matches=lot=>{const code=String(lot?.traceability_lot_code||'');if(lotStart&&code.localeCompare(lotStart)<0)return false;if(lotEnd&&code.localeCompare(lotEnd)>0)return false;if(lotFilter&&!code.toLowerCase().includes(lotFilter.trim().toLowerCase()))return false;return true;};
    const scoped=!!(lotStart||lotEnd||lotFilter.trim());
    const lineAudit=new Map((needS?await fetchOrgRows('historical_shipping_line_cancellations',organization.id,'cancelled_at'):[]).map(x=>[x.line_id,x]));
-   const historical=await fetchOrgRows('historical_line_corrections',organization.id),historicalMap=new Map(historical.map(x=>[x.line_id,x]));
+   const historical=await fetchOrgRows('historical_line_corrections',organization.id,'changed_at'),historicalMap=new Map(historical.map(x=>[x.line_id,x]));
    const effectiveLot=line=>{const lot=lotMap.get(line?.lot_id),c=historicalMap.get(line?.id);return c?.action==='replace_tlc'?{...lot,traceability_lot_code:c.corrected_tlc}:lot;};
    const receivingRows=[],shippingRows=[],transformationInputRows=[],transformationOutputRows=[],lotRows=[],gaps=[];
    const addGap=(cte,event,lot,missing)=>{if(lot&&productMap.get(lot.product_id)?.food_traceability_listed&&!lot.tlc_source_reviewed_at)missing.push('Verified TLC source approval');if(event&&!event.reference_document_type&&!kdeValue(event.fda_kde,'reference_document_type'))missing.push('Reference document type');if(event&&!(event.reference_document_number||event.shipment_reference||kdeValue(event.fda_kde,'reference_document_number')))missing.push('Reference document number');if(missing.length)gaps.push([cte,event?.id||'',lot?.traceability_lot_code||'',[...new Set(missing)].join('; ')]);};
