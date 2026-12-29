@@ -171,7 +171,7 @@ const jsonText = value => value&&Object.keys(value).length?JSON.stringify(value)
 async function fetchOrgRows(table,orgId,dateColumn,from,to){
  const rows=[];let start=0;
  while(true){
-  let query=supabase.from(table).select('*').eq('organization_id',orgId).order(dateColumn||'created_at',{ascending:true}).order('id',{ascending:true});
+  let query=supabase.from(table).select('*').eq('organization_id',orgId).order(dateColumn||'created_at',{ascending:true}).order(table==='historical_shipping_line_cancellations'?'line_id':'id',{ascending:true});
   if(dateColumn&&from)query=query.gte(dateColumn,from);
   if(dateColumn&&to)query=query.lte(dateColumn,to);
   const {data,error}=await query.range(start,start+999);
